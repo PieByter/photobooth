@@ -4,6 +4,8 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 
 > Momen biasa, kilau luar biasa.
 
+**Dokumen produk:** [`prd.md`](prd.md) — visi, target pengguna, requirements, model data, metrik, dan roadmap.
+
 ## Fitur
 
 - **8 tema siap pakai** — Aurora (signature), Halloween, Natal, Imlek, Valentine, Ulang Tahun, Tahun Baru, Lebaran.
@@ -15,6 +17,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Render photostrip 1080–1440 px** langsung di canvas, lengkap dengan tanggal, nama acara, dan stiker tema.
 - **Unduh / bagikan** — pakai Web Share API di HP, fallback ke download.
 - **Acara & galeri** — host membuat acara di `/host`, memilih tema, mengunci tema/layout, lalu membagikan QR + link. Tamu menyimpan photostrip ke galeri acara.
+- **Galeri live** — foto baru dicek tiap 12 detik dan muncul sebagai badge “N foto baru” tanpa reload; lightbox tetap stabil saat daftar bertambah.
 - **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
 - **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
 
@@ -105,7 +108,7 @@ app/
   e/[slug]/page.tsx         # booth acara
   e/[slug]/gallery/page.tsx # galeri acara
   api/events/route.ts       # buat acara (passcode)
-  api/photos/route.ts       # upload photostrip ke Supabase
+  api/photos/route.ts       # upload photostrip + polling galeri
   globals.css               # liquid glass design system
 components/
   Ambient.tsx               # background + partikel per tema

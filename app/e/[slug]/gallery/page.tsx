@@ -8,7 +8,6 @@ import {
   GalleryVerticalEnd,
   Home,
   Images,
-  Sparkles,
 } from "lucide-react";
 
 import { Ambient } from "@/components/Ambient";
@@ -104,9 +103,10 @@ export default async function GalleryPage({ params }: GalleryPageProps) {
                   {theme.name}
                 </span>
                 <span>·</span>
-                <span>{photos.length} photostrip</span>
-                <span>·</span>
-                <span>Diperbarui otomatis</span>
+                <span className="gallery-sub__live">
+                  <span className="live-dot" aria-hidden="true" />
+                  Live · diperbarui otomatis
+                </span>
               </div>
             </div>
             <div className="gallery-actions">
@@ -117,24 +117,11 @@ export default async function GalleryPage({ params }: GalleryPageProps) {
             </div>
           </div>
 
-          {photos.length > 0 ? (
-            <GalleryGrid photos={photos} eventName={event.name} />
-          ) : (
-            <div className="gallery-empty glass">
-              <span className="gallery-empty__icon">
-                <Images />
-              </span>
-              <h2 className="gallery-empty__title">Belum ada photostrip.</h2>
-              <p className="gallery-empty__copy">
-                Jadi yang pertama mengisi galeri {event.name}. Ambil empat pose,
-                lalu simpan dari booth.
-              </p>
-              <Link href={`/e/${event.slug}`} className="btn btn--primary">
-                <Sparkles />
-                Mulai berpose
-              </Link>
-            </div>
-          )}
+          <GalleryGrid
+            photos={photos}
+            eventSlug={event.slug}
+            eventName={event.name}
+          />
 
           <div className="gallery-sub" style={{ marginTop: 30 }}>
             <span>

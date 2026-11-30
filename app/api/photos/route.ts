@@ -1,7 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 
-import { getEventBySlug } from "@/lib/events";
+import { getEventBySlug, getGalleryPhotosSince } from "@/lib/events";
 import { isLayoutId, isThemeId } from "@/lib/themes";
 import {
   getServiceClient,
@@ -14,11 +14,48 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const MAX_BYTES = 8 * 1024 * 1024;
+const MAX_POLL_LIMIT = 60;
+const DEFAULT_POLL_LIMIT = 24;
 const ALLOWED_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
 };
+
+export async function GET(request: Request) {
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json(
+      { error: "Galeri belum dikonfigurasi. Hubungi host acara." },
+      { status: 503 },
+    );
+  }
+
+  const { searchParams } = new URL(request.url);
+  const eventSlug = (searchParams.get("eventSlug") ?? "").trim();
+  const after = searchParams.get("after")?.trim() || null;
+  const parsedLimit = Number.parseInt(searchParams.get("limit") ?? "", 10);
+  const limit = Number.isFinite(parsedLimit)
+    ? Math.min(Math.max(parsedLimit, 1), MAX_POLL_LIMIT)
+    : DEFAULT_POLL_LIMIT;
+
+  if (!eventSlug) {
+    return NextResponse.json({ error: "Acara tidak ditemukan." }, { status: 400 });
+  }
+  if (after && Number.isNaN(Date.parse(after))) {
+    return NextResponse.json({ error: "Cursor foto tidak valid." }, { status: 400 });
+  }
+
+  const event = await getEventBySlug(eventSlug);
+  if (!event) {
+    return NextResponse.json({ error: "Acara tidak ditemukan." }, { status: 404 });
+  }
+
+  const photos = await getGalleryPhotosSince(event.id, after, limit);
+  return NextResponse.json(
+    { photos },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
 
 export async function POST(request: Request) {
   if (!isSupabaseConfigured()) {

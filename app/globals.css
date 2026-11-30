@@ -3937,6 +3937,65 @@ img {
   flex-wrap: wrap;
 }
 
+.gallery-sub__live {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.gallery-sub__live .live-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.gallery-livebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.gallery-livebar__count {
+  color: var(--t-muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.01em;
+}
+
+.gallery-livebar__new {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: var(--t-accent);
+  color: var(--t-accent-ink);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow:
+    0 18px 38px -20px var(--t-glow1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  transition:
+    transform 0.3s var(--ease-out),
+    box-shadow 0.3s var(--ease-out);
+}
+
+.gallery-livebar__new:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 22px 44px -20px var(--t-glow1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.gallery-livebar__new svg {
+  width: 14px;
+  height: 14px;
+}
+
 .gallery-grid {
   columns: 3;
   column-gap: 16px;
