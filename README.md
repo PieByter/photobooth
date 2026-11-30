@@ -21,6 +21,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Mode slideshow acara** — `/e/<slug>/gallery?mode=slideshow`: fullscreen, auto-rotate 5 detik, QR “Ambil foto di sini”, kontrol pause/prev/next, dan Wake Lock.
 - **Thumbnail & pagination** — upload membuat thumbnail WebP ±480 px; grid memuat 24 foto per halaman dengan cursor, jadi acara besar tetap ringan.
 - **OG image & permalink foto** — link acara/galeri punya preview WhatsApp yang menarik; setiap photostrip punya halaman publik `/e/<slug>/p/<photoId>`.
+- **PWA & offline** — installable di Android/iOS lewat “Add to Home Screen”, service worker menyimpan landing + studio, dan ada fallback offline. Antrean upload offline belum termasuk.
 - **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
 - **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
 
@@ -49,6 +50,8 @@ npm run dev
 Buka `http://localhost:3000`.
 
 Tanpa Supabase, semua fitur studio tetap bisa dicoba. Halaman `/host` akan menampilkan catatan setup.
+
+> Service worker hanya didaftarkan di production. Untuk menguji PWA/offline, jalankan `npm run build && npm start`, bukan `npm run dev`.
 
 ### Setup Supabase (untuk acara & galeri)
 
@@ -125,6 +128,8 @@ components/
   gallery/GallerySlideshow.tsx # mode layar acara
   gallery/useLiveGallery.ts # polling foto baru
   host/HostStudio.tsx       # form acara + QR
+  pwa/InstallPrompt.tsx     # banner install Android/iOS
+  pwa/ServiceWorkerRegister.tsx # registrasi SW production
 lib/
   themes.ts                 # konfigurasi 8 tema + filter + layout
   render-strip.ts           # canvas renderer photostrip
@@ -132,6 +137,8 @@ lib/
   events.ts                 # query event + galeri
   sfx.ts                    # suara shutter/countdown via WebAudio
 supabase/schema.sql         # tabel, RLS, storage bucket
+public/sw.js                # service worker + offline fallback
+public/icons/               # ikon PWA 192/512/maskable/apple
 public/stickers/            # 36 SVG Twemoji
 public/demo/                # 4 foto demo (Unsplash)
 ```

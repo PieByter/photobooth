@@ -14,6 +14,7 @@ import {
 
 import { Ambient } from "@/components/Ambient";
 import { Logo } from "@/components/Logo";
+import { InstallPrompt } from "@/components/pwa/InstallPrompt";
 import { ThemeArt } from "@/components/ThemeArt";
 import { HeroVisual } from "@/components/home/HeroVisual";
 import { stickerUrl, themeById, themeCssVars } from "@/lib/themes";
@@ -408,6 +409,7 @@ export default function HomePage() {
             </div>
           </div>
         </footer>
+        <InstallPrompt />
       </div>
     </main>
   );

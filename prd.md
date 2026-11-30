@@ -5,7 +5,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.5 |
+| Versi dokumen | 1.6 |
 | Tanggal | 30 November 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
@@ -22,6 +22,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.3 | 30 November 2026 | Implementasi GAL-02: mode slideshow layar acara dengan auto-rotate 5 detik, QR overlay, kontrol, dan Wake Lock. |
 | 1.4 | 30 November 2026 | Implementasi GAL-04/GAL-05: thumbnail WebP saat upload, grid memakai thumbnail, dan pagination cursor 24 foto per halaman. |
 | 1.5 | 30 November 2026 | Implementasi GAL-06/GAL-07: OG image dinamis untuk acara/galeri/foto dan halaman permalink per photostrip. |
+| 1.6 | 30 November 2026 | Implementasi PWA: manifest installable, ikon PNG/maskable, service worker, offline shell, dan install prompt Android/iOS. |
 
 ---
 
@@ -146,8 +147,9 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Thumbnail & pagination | Thumbnail WebP 480 px saat upload; grid 24 foto per halaman dengan cursor | `app/api/photos/route.ts`, `lib/events.ts` |
 | OG image | Preview 1200×630 untuk acara, galeri, dan foto | `GET /api/og` |
 | Permalink foto | Halaman publik per photostrip dengan unduh & galeri | `/e/[slug]/p/[photoId]` |
+| PWA | Manifest installable, ikon 192/512/maskable, service worker, install prompt | `/manifest.webmanifest`, `/sw.js` |
+| Offline | Landing + studio di-cache; fallback offline; upload queue belum | `public/sw.js` |
 | Backend | Supabase Postgres + Storage, service-role server-only | `app/api/photos/route.ts`, `lib/supabase/server.ts` |
-| PWA | Web app manifest (belum ada service worker) | `app/manifest.ts` |
 
 ### 6.2 Fase berikutnya
 
@@ -155,7 +157,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | --- | --- | --- |
 | P0 | Hardening produksi | Rate limit, moderasi, HEIC, signed upload, monitoring, test (thumbnail & pagination sudah live) |
 | P1 | Privasi galeri | Private bucket + signed URL; opsi PIN (OG & permalink sudah live) |
-| P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk, PWA |
+| P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk (PWA installable sudah live) |
 | P3 | Skala bisnis | Akun host, dashboard multi-acara, setting/privasi, guestbook, delivery, custom theme, multi-bahasa |
 | P4 | Eksperimen | Background removal, GIF/boomerang, AI caption, integrasi cetak |
 
@@ -453,6 +455,30 @@ Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 
 Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 
+### FR-12 — PWA & offline
+
+| ID | Requirement | Prioritas | Status |
+| --- | --- | --- | --- |
+| FR-12.1 | Manifest installable: name, start_url, standalone, scope, ikon 192/512/maskable | P1 | Live |
+| FR-12.2 | Dukungan iOS: apple-touch-icon, appleWebApp, status bar, format detection | P1 | Live |
+| FR-12.3 | Service worker terdaftar di production | P0 | Live |
+| FR-12.4 | Cache app shell landing + studio + aset statis | P1 | Live |
+| FR-12.5 | Fallback offline mandiri untuk halaman yang belum tersimpan | P1 | Live |
+| FR-12.6 | Install prompt Android + instruksi Add to Home Screen iOS | P1 | Live |
+| FR-12.7 | Antrean upload galeri saat offline | P2 | **Belum** |
+| FR-12.8 | Versioning cache + hapus cache lama saat SW update | P1 | Live |
+
+**Acceptance criteria**
+
+- Manifest dapat dibaca dan ikon 192/512 tersedia.
+- Service worker aktif setelah kunjungan production pertama.
+- Reload landing dan `/booth` saat offline tetap menampilkan UI dari cache.
+- Halaman yang belum tersimpan menampilkan fallback offline yang terbaca.
+- Request API tidak di-cache.
+- Install prompt tidak muncul saat aplikasi sudah standalone; dismiss bertahan 30 hari.
+- iOS menampilkan instruksi Share → Add to Home Screen.
+- Service worker tidak mendaftar di development.
+
 ## 9. Business rules & validasi
 
 | Aturan | Nilai | Lokasi |
@@ -491,7 +517,8 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 - Kamera membutuhkan HTTPS atau `localhost`.
 - Web Share API hanya di browser yang mendukung; fallback download wajib bekerja.
 - `CanvasRenderingContext2D.filter` opsional; render tanpa filter harus tetap berhasil.
-- PWA manifest tersedia; service worker/offline belum.
+- PWA installable di Chromium dan iOS Add to Home Screen; offline shell landing/studio tersedia.
+- Antrean upload offline belum tersedia.
 
 ### NFR-03 — Aksesibilitas
 
@@ -521,7 +548,8 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 - Tanpa Supabase: studio, tema, render, download, share tetap berfungsi.
 - Supabase down: event creation/upload menampilkan error yang bisa dipahami.
 - Render gagal: pengguna kembali ke setup tanpa kehilangan kamera.
-- **Target:** retry upload, antrean offline, monitoring error.
+- Offline: landing dan `/booth` dilayani dari cache; halaman lain memakai fallback offline.
+- **Target:** retry upload, antrean upload offline, monitoring error.
 
 ### NFR-07 — SEO & sharing
 
@@ -841,7 +869,7 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 - Logo/frame custom dari host. (`BOO-03`)
 - Layout baru: 3-pose, 6-grid, polaroid, film strip. (`BOO-04`)
 - Timer 3/5/10 detik, jumlah pose custom, voice countdown. (`BOO-05`)
-- PWA/service worker + antrean upload offline. (`BOO-09`)
+- PWA/service worker + offline shell. (`BOO-09`) — **installable & offline live**; antrean upload masih planned.
 - Kiosk mode: fullscreen, attract screen, auto-reset. (`BOO-08`)
 - **Definition of done:** retake tidak mengulang seluruh sesi; editor tidak memperlambat render > 500 ms.
 
@@ -1060,16 +1088,19 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Tampilan tetap responsif di layar sentuh.
 
 **BOO-09 — PWA/offline**
-`P2` · `Fase 3` · `L`
+`P2` · `Fase 3` · `L` · **Partial** (installable + offline shell live; upload queue belum)
 
-- **Spesifikasi:** Service worker, cache app shell/stiker/font, studio offline, dan antrean upload ke galeri saat koneksi kembali. `app/manifest.ts` sudah ada; tinggal melengkapinya.
-- **Catatan teknis:** Cache versi aset; gunakan IndexedDB untuk antrean (bukan localStorage karena ukuran). Retry dengan backoff saat event `online`; Background Sync tidak universal (iOS), jadi sediakan fallback manual. Tambah ikon PNG di manifest.
+- **Spesifikasi:** Service worker, cache landing + studio + stiker/font, fallback offline, dan install prompt. Antrean upload ke galeri saat koneksi kembali masih planned.
+- **Catatan teknis:** Cache memakai versi `kirakii-v1/v2`; landing dan `/booth` di-precache beserta aset `/_next/static`, `/demo`, dan `/stickers`. API tidak di-cache. Antrean upload nantinya memakai IndexedDB + retry saat `online`.
 - **Acceptance criteria:**
-  - Studio dapat dibuka ulang saat offline setelah kunjungan pertama.
-  - Upload yang gagal masuk antrean dan terkirim saat online tanpa duplikasi.
-  - Ada indikator status antrean dan tombol retry.
-  - Update service worker tidak membuat cache basi permanent.
-  - Menghormati batas storage perangkat.
+  - [x] Studio dapat dibuka ulang saat offline setelah kunjungan pertama.
+  - [x] Landing dan studio memakai aset yang ter-cache.
+  - [x] Halaman belum tersimpan menampilkan fallback offline.
+  - [x] Service worker tidak mendaftar di development.
+  - [x] Install prompt Android/iOS tersedia.
+  - [ ] Upload yang gagal masuk antrean dan terkirim saat online tanpa duplikasi.
+  - [ ] Ada indikator status antrean dan tombol retry.
+  - [ ] Menghormati batas storage perangkat.
 
 #### C. Acara & bisnis
 
@@ -1302,6 +1333,9 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 - [ ] Verifikasi preview WhatsApp/Facebook memakai URL production.
 - [ ] Keputusan private bucket + signed URL dicatat dan diuji.
 - [ ] Audit fokus keyboard/lightbox (focus trap).
+- [x] PWA installable: manifest, ikon, service worker, offline shell (diuji di production lokal).
+- [ ] Verifikasi install prompt dan tampilan standalone di Android Chrome + iPhone Safari fisik.
+- [ ] Antrean upload galeri saat offline.
 - [ ] Uji perangkat: iPhone Safari, Android Chrome, desktop Chrome/Safari.
 - [ ] Uji beban: 50 tamu upload bersamaan.
 - [x] Implementasi live update (badge “N foto baru”, polling 12 detik).
@@ -1351,6 +1385,8 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 | `/api/events` | POST | Buat acara |
 | `/api/photos` | GET / POST | Polling/pagination galeri, upload photostrip |
 | `/api/og` | GET | OG image acara/galeri/foto |
+| `/manifest.webmanifest` | GET | Web app manifest |
+| `/sw.js` | GET | Service worker |
 
 ### D. Environment variables
 
@@ -1382,6 +1418,8 @@ components/
   gallery/GalleryGrid.tsx     Grid + lightbox
   gallery/GallerySlideshow.tsx Mode layar acara
   gallery/useLiveGallery.ts   Polling foto baru
+  pwa/InstallPrompt.tsx       Banner install Android/iOS
+  pwa/ServiceWorkerRegister.tsx Registrasi SW production
   Ambient.tsx                 Background per tema
   ThemeArt.tsx                Artwork kartu tema
 lib/
@@ -1393,6 +1431,8 @@ lib/
   sfx.ts                      Suara WebAudio
   types.ts                    Tipe data
 supabase/schema.sql           Tabel, RLS, bucket
+public/sw.js                  Service worker + offline fallback
+public/icons/                 Ikon PWA 192/512/maskable/apple
 public/stickers/              Stiker Twemoji
 ```
 
