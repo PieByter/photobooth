@@ -20,11 +20,13 @@ import {
   Download,
   FlipHorizontal2,
   GalleryVerticalEnd,
+  ImagePlus,
   Images,
   LayoutGrid,
   Loader2,
   Lock,
   Maximize2,
+  Plus,
   RectangleHorizontal,
   RotateCcw,
   Share2,
@@ -129,6 +131,57 @@ function captureFrame(video: HTMLVideoElement, mirror: boolean): string | null {
   return canvas.toDataURL("image/jpeg", 0.94);
 }
 
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Gagal membaca foto."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Format foto tidak didukung."));
+    image.src = src;
+  });
+}
+
+async function normalizeUploadImage(file: File): Promise<string> {
+  const source = await readFileAsDataUrl(file);
+  const image = await loadImageElement(source);
+  const width = 1600;
+  const height = 1200;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Browser tidak mendukung pemrosesan foto.");
+  ctx.imageSmoothingQuality = "high";
+  ctx.fillStyle = "#05070c";
+  ctx.fillRect(0, 0, width, height);
+
+  const scale = Math.max(width / image.width, height / image.height);
+  const cropWidth = width / scale;
+  const cropHeight = height / scale;
+  const sourceX = (image.width - cropWidth) / 2;
+  const sourceY = (image.height - cropHeight) / 2;
+  ctx.drawImage(
+    image,
+    sourceX,
+    sourceY,
+    cropWidth,
+    cropHeight,
+    0,
+    0,
+    width,
+    height,
+  );
+  return canvas.toDataURL("image/jpeg", 0.92);
+}
+
 export function Booth({
   initialTheme,
   initialLayout,
@@ -157,6 +210,9 @@ export function Booth({
   const [uploading, setUploading] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [sheet, setSheet] = useState<Sheet>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [draftShots, setDraftShots] = useState<Array<string | null>>([]);
+  const [preparingUpload, setPreparingUpload] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
   const [toast, setToast] = useState<Toast | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -171,10 +227,14 @@ export function Booth({
   const renderTokenRef = useRef(0);
   const resultUrlRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadModeRef = useRef<"single" | "multi">("multi");
+  const uploadSlotRef = useRef(0);
+  const lastSourceRef = useRef<"camera" | "upload" | null>(null);
   const pendingStartRef = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const shotsNeeded = LAYOUTS[layout].shots;
+  const uploadFilledCount = draftShots.filter(Boolean).length;
   const galleryHref = event ? `/e/${event.slug}/gallery` : null;
 
   const themeVars = useMemo(
@@ -241,6 +301,20 @@ export function Booth({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [sheet]);
+
+  useEffect(() => {
+    if (!uploadOpen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKeyDown(keyEvent: KeyboardEvent) {
+      if (keyEvent.key === "Escape") setUploadOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [uploadOpen]);
 
   useEffect(() => {
     if (!zoomOpen) return;
@@ -351,6 +425,52 @@ export function Booth({
     setPhase("setup");
   }
 
+  function openUploadSheet() {
+    const needed = LAYOUTS[layout].shots;
+    const existing =
+      lastSourceRef.current === "upload" ? shots.slice(0, needed) : [];
+    setDraftShots(
+      Array.from({ length: needed }, (_, index) => existing[index] ?? null),
+    );
+    setSheet(null);
+    setUploadOpen(true);
+  }
+
+  function pickUpload(slotIndex: number, mode: "single" | "multi") {
+    const input = fileInputRef.current;
+    if (!input) return;
+    uploadModeRef.current = mode;
+    uploadSlotRef.current = slotIndex;
+    input.multiple = mode === "multi";
+    input.value = "";
+    input.click();
+  }
+
+  function removeDraft(index: number) {
+    setDraftShots((current) =>
+      current.map((value, itemIndex) => (itemIndex === index ? null : value)),
+    );
+  }
+
+  function useFirstForAll() {
+    setDraftShots((current) => {
+      const first = current.find(Boolean);
+      if (!first) return current;
+      return current.map(() => first);
+    });
+  }
+
+  async function createFromUploads() {
+    const ready = draftShots.slice(0, shotsNeeded);
+    if (ready.length < shotsNeeded || ready.some((value) => !value)) return;
+    const urls = ready.filter((value): value is string => Boolean(value));
+    setUploadOpen(false);
+    setShots(urls);
+    lastSourceRef.current = "upload";
+    clearResult();
+    await renderResult(urls);
+  }
+
   async function startSession() {
     if (phase === "capturing" || phase === "rendering") return;
     if (camera !== "ready" || !videoRef.current) return;
@@ -358,6 +478,7 @@ export function Booth({
     setShots([]);
     setSavedUrl(null);
     setSheet(null);
+    lastSourceRef.current = "camera";
     abortRef.current = false;
     setPhase("capturing");
 
@@ -438,34 +559,45 @@ export function Booth({
       file.type.startsWith("image/"),
     );
     eventChange.target.value = "";
-    if (files.length === 0) return;
-    setSheet(null);
-    setPhase("rendering");
+    if (files.length === 0) {
+      showToast("Pilih file gambar (JPG, PNG, atau WebP).", "error");
+      return;
+    }
+
+    const needed = LAYOUTS[layout].shots;
+    const chosen = files.slice(0, needed);
+    setPreparingUpload(true);
     setCameraError(null);
     try {
-      const dataUrls = await Promise.all(
-        files.map(
-          (file) =>
-            new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = () => reject(new Error("Gagal membaca foto."));
-              reader.readAsDataURL(file);
-            }),
-        ),
-      );
-      const needed = LAYOUTS[layout].shots;
-      const filled = Array.from({ length: needed }, (_, index) => dataUrls[index % dataUrls.length]);
-      setShots(filled);
-      clearResult();
-      setSavedUrl(null);
-      await renderResult(filled);
+      const dataUrls = await Promise.all(chosen.map(normalizeUploadImage));
+      if (uploadModeRef.current === "multi") {
+        setDraftShots((current) =>
+          Array.from(
+            { length: needed },
+            (_, index) => dataUrls[index] ?? current[index] ?? null,
+          ),
+        );
+      } else {
+        const target = Math.min(uploadSlotRef.current, needed - 1);
+        setDraftShots((current) => {
+          const next = Array.from(
+            { length: needed },
+            (_, index) => current[index] ?? null,
+          );
+          next[target] = dataUrls[0];
+          return next;
+        });
+      }
+      if (files.length > needed) {
+        showToast(`Maksimal ${needed} foto. Foto pertama sudah dipakai.`);
+      }
     } catch (error) {
-      setPhase("setup");
       showToast(
         error instanceof Error ? error.message : "Gagal memproses foto.",
         "error",
       );
+    } finally {
+      setPreparingUpload(false);
     }
   }
 
@@ -525,6 +657,14 @@ export function Booth({
   }
 
   function retrySession() {
+    if (lastSourceRef.current === "upload") {
+      if (phase === "review") {
+        clearResult();
+        setPhase("setup");
+      }
+      openUploadSheet();
+      return;
+    }
     if (camera === "ready") {
       if (phase === "review") {
         clearResult();
@@ -535,15 +675,11 @@ export function Booth({
       }
       return;
     }
-    if (shots.length > 0) {
-      fileInputRef.current?.click();
-      return;
-    }
     if (camera === "idle" || camera === "denied" || camera === "unsupported") {
       void startCamera(facing);
       return;
     }
-    fileInputRef.current?.click();
+    openUploadSheet();
   }
 
   function handleShutterPointer(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -790,6 +926,18 @@ export function Booth({
                               );
                             })}
                           </div>
+                          <div className="layout-switch">
+                            <button
+                              type="button"
+                              className="layout-btn"
+                              onClick={openUploadSheet}
+                              disabled={phase !== "setup"}
+                              aria-label={`Unggah ${shotsNeeded} foto`}
+                              title="Unggah foto"
+                            >
+                              <ImagePlus />
+                            </button>
+                          </div>
                         </div>
                       </div>
                       <span className="hint-chip">
@@ -820,7 +968,7 @@ export function Booth({
                         {cameraError ??
                           (camera === "starting"
                             ? "Izinkan akses kamera kalau browser bertanya."
-                            : `Kami butuh izin kamera untuk menangkap ${shotsNeeded} pose. Kamu juga bisa mengunggah foto kalau kamera tidak tersedia.`)}
+                            : `Kami butuh izin kamera untuk menangkap ${shotsNeeded} pose. Kamu juga bisa mengunggah ${shotsNeeded} foto kalau kamera tidak tersedia.`)}
                       </p>
                       <div className="stage-poster__actions">
                         <button
@@ -843,7 +991,7 @@ export function Booth({
                         <button
                           type="button"
                           className="upload-link"
-                          onClick={() => fileInputRef.current?.click()}
+                          onClick={openUploadSheet}
                         >
                           <Upload />
                           Unggah foto
@@ -942,26 +1090,58 @@ export function Booth({
               </span>
             </button>
             <span className="dock-divider" />
-            <button
-              type="button"
-              className={cn("dock-btn dock-btn--icon", mirror && "is-on")}
-              onClick={() => setMirror((value) => !value)}
-              aria-label={mirror ? "Matikan mirror" : "Nyalakan mirror"}
-              title="Mirror"
-              disabled={!cameraReady || phase !== "setup"}
-            >
-              <FlipHorizontal2 />
-            </button>
-            <button
-              type="button"
-              className="dock-btn dock-btn--icon"
-              onClick={onCameraSwitch}
-              aria-label="Ganti kamera depan atau belakang"
-              title="Ganti kamera"
-              disabled={!cameraReady || phase !== "setup"}
-            >
-              <Aperture />
-            </button>
+            {!cameraReady ? (
+              <div
+                className="layout-switch dock-layout"
+                role="group"
+                aria-label="Pilih layout photostrip"
+              >
+                {LAYOUT_IDS.map((id) => {
+                  const Icon = layoutIcons[id];
+                  const locked = Boolean(event?.lockLayout);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn("layout-btn", layout === id && "is-active")}
+                      onClick={() => selectLayout(id)}
+                      disabled={(locked && layout !== id) || phase !== "setup"}
+                      aria-label={`Layout ${LAYOUTS[id].name}`}
+                      title={
+                        locked
+                          ? "Layout dikunci oleh host"
+                          : `${LAYOUTS[id].name} · ${LAYOUTS[id].hint}`
+                      }
+                    >
+                      <Icon />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={cn("dock-btn dock-btn--icon", mirror && "is-on")}
+                  onClick={() => setMirror((value) => !value)}
+                  aria-label={mirror ? "Matikan mirror" : "Nyalakan mirror"}
+                  title="Mirror"
+                  disabled={phase !== "setup"}
+                >
+                  <FlipHorizontal2 />
+                </button>
+                <button
+                  type="button"
+                  className="dock-btn dock-btn--icon"
+                  onClick={onCameraSwitch}
+                  aria-label="Ganti kamera depan atau belakang"
+                  title="Ganti kamera"
+                  disabled={phase !== "setup"}
+                >
+                  <Aperture />
+                </button>
+              </>
+            )}
             <button
               type="button"
               className={cn(
@@ -1086,6 +1266,152 @@ export function Booth({
                 })}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {uploadOpen && (
+        <div
+          className="sheet-backdrop"
+          role="presentation"
+          onClick={() => setUploadOpen(false)}
+        >
+          <div
+            className={cn("sheet sheet--upload glass glass--deep")}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Unggah ${shotsNeeded} foto`}
+            onClick={(clickEvent) => clickEvent.stopPropagation()}
+          >
+            <div className="sheet__head">
+              <div>
+                <h2 className="sheet__title">
+                  Unggah {shotsNeeded} foto
+                </h2>
+                <p className="sheet__copy">
+                  {shotsNeeded === 1
+                    ? "Pilih satu foto. Foto akan dipotong otomatis ke frame photostrip."
+                    : `Isi tiap frame dengan satu foto. Kamu bisa memilih ${shotsNeeded} foto sekaligus, atau isi satu per satu.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn sheet__close"
+                onClick={() => setUploadOpen(false)}
+                aria-label="Tutup"
+              >
+                <X />
+              </button>
+            </div>
+
+            <div
+              className={cn(
+                "upload-grid",
+                shotsNeeded === 1 && "upload-grid--single",
+              )}
+            >
+              {draftShots.map((draft, index) => (
+                <div
+                  key={index}
+                  className={cn("upload-slot", draft && "is-filled")}
+                >
+                  <button
+                    type="button"
+                    className="upload-slot__body"
+                    onClick={() => pickUpload(index, "single")}
+                    aria-label={
+                      draft
+                        ? `Ganti foto ${index + 1}`
+                        : `Tambah foto ${index + 1}`
+                    }
+                  >
+                    {draft ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={draft} alt="" />
+                        <span className="upload-slot__overlay">Ganti</span>
+                      </>
+                    ) : (
+                      <span className="upload-slot__empty">
+                        <Plus />
+                        <span>Tambah foto</span>
+                      </span>
+                    )}
+                  </button>
+                  <span className="upload-slot__badge">Foto {index + 1}</span>
+                  {draft && (
+                    <button
+                      type="button"
+                      className="upload-slot__remove"
+                      onClick={() => removeDraft(index)}
+                      aria-label={`Hapus foto ${index + 1}`}
+                    >
+                      <X />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="upload-meta">
+              <span aria-live="polite">
+                {uploadFilledCount}/{shotsNeeded} foto dipilih
+              </span>
+              {shotsNeeded > 1 && (
+                <button
+                  type="button"
+                  className="upload-link"
+                  onClick={() => pickUpload(0, "multi")}
+                  disabled={preparingUpload}
+                >
+                  <Upload />
+                  Pilih {shotsNeeded} sekaligus
+                </button>
+              )}
+            </div>
+
+            {shotsNeeded > 1 &&
+              draftShots[0] &&
+              uploadFilledCount < shotsNeeded && (
+                <button
+                  type="button"
+                  className="upload-link upload-link--all"
+                  onClick={useFirstForAll}
+                  disabled={preparingUpload}
+                >
+                  <Sparkles />
+                  Pakai foto 1 untuk semua pose
+                </button>
+              )}
+
+            <div className="upload-actions">
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => setUploadOpen(false)}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => void createFromUploads()}
+                disabled={uploadFilledCount < shotsNeeded || preparingUpload}
+              >
+                {preparingUpload ? (
+                  <Loader2 className="spin" />
+                ) : uploadFilledCount < shotsNeeded ? (
+                  <ImagePlus />
+                ) : (
+                  <Check />
+                )}
+                {preparingUpload
+                  ? "Memproses foto..."
+                  : uploadFilledCount < shotsNeeded
+                    ? `Isi ${shotsNeeded - uploadFilledCount} foto lagi`
+                    : "Buat photostrip"}
+              </button>
+            </div>
           </div>
         </div>
       )}

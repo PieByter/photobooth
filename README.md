@@ -9,7 +9,8 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **8 tema siap pakai** — Aurora (signature), Halloween, Natal, Imlek, Valentine, Ulang Tahun, Tahun Baru, Lebaran.
 - **Tema mengubah semuanya** — palet, ambient, partikel, stiker, copy, dan bingkai photostrip.
 - **Kamera langsung di browser** — countdown 3 detik, flash, suara shutter, mirror, ganti kamera depan/belakang.
-- **3 layout** — strip 4 pose, grid 2×2, atau satu foto besar.
+- **Upload per frame** — isi 4 slot satu per satu atau pilih 4 foto sekaligus; setiap foto dinormalisasi ke 4:3 sebelum dirangkai. Tersedia juga opsi “pakai foto 1 untuk semua pose”.
+- **3 layout** — strip 4 pose, grid 2×2, atau satu foto besar. Layout bisa diganti dari dock walau kamera belum aktif.
 - **5 filter** — Natural, Glow, Golden, Film, Mono.
 - **Render photostrip 1080–1440 px** langsung di canvas, lengkap dengan tanggal, nama acara, dan stiker tema.
 - **Unduh / bagikan** — pakai Web Share API di HP, fallback ke download.
@@ -80,7 +81,9 @@ Tanpa Supabase, semua fitur studio tetap bisa dicoba. Halaman `/host` akan menam
 
 Bisa juga upload foto kalau kamera tidak tersedia:
 
-`/booth` → **Unggah foto**.
+`/booth` → **Unggah foto** → pilih 4 foto sekaligus atau isi tiap slot satu per satu → **Buat photostrip**.
+
+Upload foto juga tetap tersedia saat kamera aktif lewat ikon gambar di pojok kanan atas preview kamera.
 
 ### Acara
 
