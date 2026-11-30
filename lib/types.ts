@@ -16,6 +16,7 @@ export type PhotoRecord = {
   id: string;
   event_id: string;
   path: string;
+  thumb_path: string | null;
   theme: ThemeId;
   layout: LayoutId;
   created_at: string;
@@ -24,6 +25,7 @@ export type PhotoRecord = {
 export type GalleryPhoto = {
   id: string;
   url: string;
+  thumb_url: string | null;
   theme: ThemeId;
   layout: LayoutId;
   created_at: string;

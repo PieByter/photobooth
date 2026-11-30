@@ -3996,6 +3996,29 @@ img {
   height: 14px;
 }
 
+.gallery-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  padding: 28px 0 4px;
+}
+
+.gallery-more .btn {
+  gap: 8px;
+}
+
+.gallery-more .btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.gallery-more__error {
+  color: #ffb4a8;
+  font-size: 0.72rem;
+  text-align: center;
+}
+
 .gallery-grid {
   columns: 3;
   column-gap: 16px;

@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowUp,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   ExternalLink,
   Images,
+  Loader2,
   Sparkles,
   X,
 } from "lucide-react";
@@ -30,17 +32,22 @@ function shortDate(value: string): string {
 
 export function GalleryGrid({
   photos: initialPhotos,
+  hasMore: initialHasMore = false,
   eventSlug,
   eventName,
 }: {
   photos: GalleryPhoto[];
+  hasMore?: boolean;
   eventSlug: string;
   eventName: string;
 }) {
-  const { photos, pending, mergePending } = useLiveGallery(
+  const { photos, pending, mergePending, appendPhotos } = useLiveGallery(
     initialPhotos,
     eventSlug,
   );
+  const [hasMore, setHasMore] = useState(initialHasMore);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
 
   const activeIndex = activeId
@@ -67,6 +74,42 @@ export function GalleryGrid({
     [photos],
   );
 
+  const loadMore = useCallback(async () => {
+    if (!hasMore || loadingMore) return;
+    const oldest = photos[photos.length - 1];
+    if (!oldest) return;
+
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const params = new URLSearchParams({
+        eventSlug,
+        before: oldest.created_at,
+        beforeId: oldest.id,
+        limit: "24",
+      });
+      const response = await fetch(`/api/photos?${params.toString()}`, {
+        cache: "no-store",
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        photos?: GalleryPhoto[];
+        hasMore?: boolean;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(payload.error ?? "Gagal memuat foto lama.");
+      }
+      appendPhotos(payload.photos ?? []);
+      setHasMore(Boolean(payload.hasMore));
+    } catch (error) {
+      setLoadMoreError(
+        error instanceof Error ? error.message : "Gagal memuat foto lama.",
+      );
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [appendPhotos, eventSlug, hasMore, loadingMore, photos]);
+
   useEffect(() => {
     if (!activeId) return;
     const previousOverflow = document.body.style.overflow;
@@ -89,7 +132,8 @@ export function GalleryGrid({
     <>
       <div className="gallery-livebar">
         <span className="gallery-livebar__count">
-          {photos.length} photostrip
+          {photos.length}
+          {hasMore ? "+" : ""} photostrip
         </span>
         <span className="sr-only" aria-live="polite">
           {pending.length > 0 ? `${pending.length} foto baru tersedia.` : ""}
@@ -121,7 +165,7 @@ export function GalleryGrid({
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={photo.url}
+                  src={photo.thumb_url ?? photo.url}
                   alt={`Photostrip ${theme.name} dari ${eventName}`}
                   loading={index < 3 ? "eager" : "lazy"}
                 />
@@ -148,6 +192,25 @@ export function GalleryGrid({
             <Sparkles />
             Mulai berpose
           </Link>
+        </div>
+      )}
+
+      {photos.length > 0 && (hasMore || loadingMore) && (
+        <div className="gallery-more">
+          {loadMoreError && (
+            <span className="gallery-more__error" role="alert">
+              {loadMoreError}
+            </span>
+          )}
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+          >
+            {loadingMore ? <Loader2 className="spin" /> : <ChevronDown />}
+            {loadingMore ? "Memuat foto lama..." : "Muat lebih banyak"}
+          </button>
         </div>
       )}
 

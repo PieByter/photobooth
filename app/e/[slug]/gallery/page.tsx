@@ -15,7 +15,7 @@ import { Ambient } from "@/components/Ambient";
 import { GalleryGrid } from "@/components/gallery/GalleryGrid";
 import { GallerySlideshow } from "@/components/gallery/GallerySlideshow";
 import { Logo } from "@/components/Logo";
-import { getEventBySlug, getGalleryPhotos } from "@/lib/events";
+import { getEventBySlug, getGalleryPhotoPage } from "@/lib/events";
 import {
   stickerUrl,
   themeById,
@@ -50,9 +50,13 @@ export default async function GalleryPage({
   const event = await getEventBySlug(slug);
   if (!event) notFound();
 
-  const photos = await getGalleryPhotos(event.id);
   const theme = themeById(event.theme as ThemeId);
   const mode = Array.isArray(query.mode) ? query.mode[0] : query.mode;
+  const page = await getGalleryPhotoPage(
+    event.id,
+    mode === "slideshow" ? 80 : 24,
+  );
+  const photos = page.photos;
 
   if (mode === "slideshow") {
     return (
@@ -144,6 +148,7 @@ export default async function GalleryPage({
 
           <GalleryGrid
             photos={photos}
+            hasMore={page.hasMore}
             eventSlug={event.slug}
             eventName={event.name}
           />

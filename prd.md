@@ -5,7 +5,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.3 |
+| Versi dokumen | 1.4 |
 | Tanggal | 30 November 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
@@ -20,6 +20,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.1 | 30 November 2026 | Menambahkan backlog terperinci GAL/BOO/EVT/TEC, spesifikasi implementasi, acceptance criteria, update roadmap, risiko, dan kriteria rilis. |
 | 1.2 | 30 November 2026 | Implementasi GAL-01: galeri live dengan polling 12 detik, badge foto baru, dan endpoint `GET /api/photos`. |
 | 1.3 | 30 November 2026 | Implementasi GAL-02: mode slideshow layar acara dengan auto-rotate 5 detik, QR overlay, kontrol, dan Wake Lock. |
+| 1.4 | 30 November 2026 | Implementasi GAL-04/GAL-05: thumbnail WebP saat upload, grid memakai thumbnail, dan pagination cursor 24 foto per halaman. |
 
 ---
 
@@ -141,6 +142,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Galeri | Grid masonry, lightbox, keyboard navigation, download/open, empty state | `/e/[slug]/gallery` |
 | Galeri live | Polling 12 detik, badge “N foto baru”, lightbox stabil saat daftar bertambah | `/e/[slug]/gallery`, `GET /api/photos` |
 | Slideshow acara | Fullscreen, auto-rotate 5 detik, QR overlay, kontrol pause/prev/next, Wake Lock | `/e/[slug]/gallery?mode=slideshow` |
+| Thumbnail & pagination | Thumbnail WebP 480 px saat upload; grid 24 foto per halaman dengan cursor | `app/api/photos/route.ts`, `lib/events.ts` |
 | Backend | Supabase Postgres + Storage, service-role server-only | `app/api/photos/route.ts`, `lib/supabase/server.ts` |
 | PWA | Web app manifest (belum ada service worker) | `app/manifest.ts` |
 
@@ -148,7 +150,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 
 | Prioritas | Inisiatif | Outcome |
 | --- | --- | --- |
-| P0 | Hardening produksi | Rate limit, moderasi, thumbnail, pagination, HEIC, signed upload, monitoring, test |
+| P0 | Hardening produksi | Rate limit, moderasi, HEIC, signed upload, monitoring, test (thumbnail & pagination sudah live) |
 | P1 | OG image & permalink | Preview WhatsApp menarik; halaman publik per foto (live gallery + slideshow sudah live) |
 | P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk, PWA |
 | P3 | Skala bisnis | Akun host, dashboard multi-acara, setting/privasi, guestbook, delivery, custom theme, multi-bahasa |
@@ -399,11 +401,11 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 | FR-10.2 | Grid masonry dengan badge tema + tanggal | P1 | Live |
 | FR-10.3 | Lightbox: prev/next, Escape, klik backdrop, download, open | P1 | Live |
 | FR-10.4 | Empty state dengan CTA ke booth | P1 | Live |
-| FR-10.5 | Batas 80 foto terbaru | P0 | Live (known limitation) |
+| FR-10.5 | Pagination cursor 24 foto per halaman | P0 | Live |
 | FR-10.6 | Foto baru muncul otomatis tanpa reload | P1 | Live (polling 12 detik) |
 | FR-10.7 | Moderasi/hapus foto oleh host | P0 | **Belum** |
-| FR-10.8 | Thumbnail untuk grid | P0 | **Belum** |
-| FR-10.9 | Pagination/infinite scroll | P1 | **Belum** |
+| FR-10.8 | Thumbnail untuk grid | P0 | Live |
+| FR-10.9 | Pagination/infinite scroll | P1 | Live (tombol muat lebih banyak) |
 | FR-10.10 | Mode slideshow layar acara | P1 | Live |
 | FR-10.11 | OG image dinamis untuk link acara/galeri | P1 | **Belum** |
 
@@ -415,6 +417,8 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 - Tidak ada layout shift besar saat gambar dimuat.
 - Foto baru dari tamu muncul dalam ≤ 15 detik tanpa reload (polling 12 detik).
 - Mode `?mode=slideshow` menampilkan layar penuh, auto-rotate 5 detik, QR booth, kontrol pause/prev/next, dan keluar kembali ke galeri.
+- Grid memakai thumbnail; lightbox memakai file penuh.
+- “Muat lebih banyak” mengambil foto lama dengan cursor `(created_at, id)` tanpa duplikasi atau foto terlewat.
 
 Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 
@@ -429,7 +433,7 @@ Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 | FR-11.5 | Rate limit & bot protection | P0 | **Belum** |
 | FR-11.6 | Endpoint hapus/moderasi foto | P0 | **Belum** |
 | FR-11.7 | Signed upload URL untuk file besar | P1 | **Belum** |
-| FR-11.8 | `GET /api/photos` untuk polling galeri live | P1 | Live |
+| FR-11.8 | `GET /api/photos` untuk polling galeri live + pagination cursor | P1 | Live |
 
 **Acceptance criteria**
 
@@ -472,7 +476,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 | Interaksi countdown/shutter | Tidak ada jank > 100 ms |
 | Bundle awal | Pantau dan jaga agar tidak membengkak; code-split komponen berat bila perlu |
 
-**Current state:** render client-side cepat, tetapi galeri memuat gambar penuh (0.5–2 MB/foto) dan belum ada thumbnail. Belum ada instrumentasi performance.
+**Current state:** render client-side cepat; galeri memakai thumbnail WebP 480 px dan pagination 24 foto, tetapi backfill foto lama dan instrumentasi performance belum ada.
 
 ### NFR-02 — Kompatibilitas
 
@@ -533,7 +537,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 
 - Supabase Storage menampung file photostrip; belum ada cleanup.
 - Vercel serverless body limit ±4.5 MB; route menerima 8 MB.
-- **Target:** lifecycle policy, kompresi/thumbnail, kuota per acara, cleanup acara kedaluwarsa.
+- **Target:** lifecycle policy, kuota per acara, cleanup acara kedaluwarsa.
 
 ### NFR-11 — Lokalisasi
 
@@ -579,7 +583,8 @@ Index: `events_slug_idx (slug)`.
 | --- | --- | --- | --- |
 | `id` | uuid | PK, default `gen_random_uuid()` | ID foto |
 | `event_id` | uuid | FK `events(id)` on delete cascade | Pemilik acara |
-| `path` | text | not null | Path di Storage |
+| `path` | text | not null | Path file penuh di Storage |
+| `thumb_path` | text | nullable | Path thumbnail WebP 480 px |
 | `theme` | text | nullable | Tema saat render |
 | `layout` | text | nullable | Layout saat render |
 | `created_at` | timestamptz | not null, default `now()` | Waktu upload |
@@ -593,6 +598,7 @@ Index: `photos_event_idx (event_id, created_at desc)`.
 - MIME: `image/jpeg`, `image/png`, `image/webp`.
 - Cache control: 1 tahun.
 - Nama file UUID; tidak ada nama asli pengguna.
+- Thumbnail disimpan di `<event_id>/thumbs/<uuid>.webp` (lebar 480 px, WebP kualitas 78). Foto lama tanpa thumbnail tetap memakai file penuh.
 
 ### 11.5 API — `POST /api/events`
 
@@ -654,7 +660,8 @@ Index: `photos_event_idx (event_id, created_at desc)`.
 {
   "photo": {
     "id": "uuid",
-    "url": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/<uuid>.jpg"
+    "url": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/<uuid>.jpg",
+    "thumbUrl": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/thumbs/<uuid>.webp"
   }
 }
 ```
@@ -672,14 +679,16 @@ Index: `photos_event_idx (event_id, created_at desc)`.
 
 ### 11.7 API — `GET /api/photos`
 
-Endpoint polling untuk galeri live. Hanya mengembalikan metadata foto, bukan file gambar.
+Endpoint polling galeri live dan pagination. Hanya mengembalikan metadata foto, bukan file gambar.
 
 **Query**
 
 | Parameter | Wajib | Keterangan |
 | --- | --- | --- |
 | `eventSlug` | Ya | Slug acara |
-| `after` | Tidak | Cursor ISO timestamp foto terakhir yang sudah dimuat |
+| `after` | Tidak | Cursor ISO timestamp untuk foto yang lebih baru (polling) |
+| `before` | Tidak | Cursor ISO timestamp foto tertua yang sudah dimuat (pagination) |
+| `beforeId` | Jika `before` | UUID foto pada timestamp tersebut |
 | `limit` | Tidak | 1–60, default 24 |
 
 **Response 200**
@@ -690,18 +699,22 @@ Endpoint polling untuk galeri live. Hanya mengembalikan metadata foto, bukan fil
     {
       "id": "uuid",
       "url": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/<uuid>.jpg",
+      "thumb_url": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/thumbs/<uuid>.webp",
       "theme": "aurora",
       "layout": "strip",
       "created_at": "2026-11-30T04:05:00.000Z"
     }
-  ]
+  ],
+  "hasMore": false
 }
 ```
 
 **Catatan**
 
-- Tanpa `after`: mengembalikan foto terbaru (desc) — dipakai saat galeri awal kosong.
+- Tanpa `after`/`before`: mengembalikan foto terbaru (desc) — dipakai saat galeri awal kosong.
 - Dengan `after`: mengembalikan batch naik (asc) agar foto yang masuk bersamaan tidak terlewat; client memajukan cursor ke foto terbaru di batch.
+- Dengan `before` + `beforeId`: mengembalikan foto yang lebih lama dengan cursor `(created_at, id)` dan `hasMore`.
+- `after` dan `before` tidak boleh dikirim bersamaan.
 - `Cache-Control: no-store`.
 - Error: 400 slug/cursor tidak valid, 404 acara tidak ditemukan, 503 Supabase belum dikonfigurasi.
 - Client polling tiap 12 detik dan berhenti saat tab tidak aktif.
@@ -769,7 +782,7 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 
 - Rate limit + Turnstile pada create event dan upload. (`TEC-03`)
 - Moderasi: hapus/sembunyikan foto + hapus file Storage + laporan tamu. (`GAL-03`)
-- Thumbnail galeri (400 px) dan pagination/infinite scroll. (`GAL-04`, `GAL-05`)
+- Thumbnail galeri (480 px) dan pagination cursor. (`GAL-04`, `GAL-05`) — **sudah live**.
 - Dukungan HEIC iPhone atau panduan konversi yang jelas. (`TEC-01`)
 - Signed upload URL / direct-to-Storage untuk file besar. (`TEC-02`)
 - Test: unit renderer, API validation, Playwright alur upload → simpan → galeri. (`TEC-04`)
@@ -875,10 +888,10 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Semua aksi moderasi tercatat di audit log sederhana.
 
 **GAL-04 — Pagination / infinite scroll**
-`P0` · `Fase 1` · `M`
+`P0` · `Fase 1` · `M` · **Live** (tombol muat lebih banyak)
 
-- **Spesifikasi:** Ganti hard-limit 80 di `getGalleryPhotos` dengan pagination berbasis cursor. Halaman awal 24–30 foto; tombol **Muat lebih banyak** atau infinite scroll dengan IntersectionObserver.
-- **Catatan teknis:** Urutan stabil `(created_at desc, id desc)`. Tambah `GET /api/photos?eventSlug=<slug>&cursor=<opaque>&limit=24` atau server action; cursor berisi pasangan `created_at` + `id`, bukan offset. Lightbox harus bekerja lintas halaman yang sudah dimuat.
+- **Spesifikasi:** Halaman awal 24 foto; tombol **Muat lebih banyak** memakai cursor. Lightbox bekerja lintas halaman yang sudah dimuat.
+- **Catatan teknis:** Implementasi memakai `GET /api/photos?eventSlug=<slug>&before=<timestamp>&beforeId=<uuid>&limit=24`. Urutan stabil `(created_at desc, id desc)`; dua query dipakai agar foto dengan timestamp sama tidak terlewat. `hasMore` menentukan tombol.
 - **Acceptance criteria:**
   - Semua foto acara dapat diakses, termasuk lebih dari 80.
   - Tidak ada duplikasi atau foto terlewat saat scroll.
@@ -886,10 +899,10 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Halaman awal tetap cepat dan tidak memuat semua foto sekaligus.
 
 **GAL-05 — Thumbnail galeri**
-`P0` · `Fase 1` · `M`
+`P0` · `Fase 1` · `M` · **Live**
 
-- **Spesifikasi:** Generate thumbnail ±400 px (sisi terpanjang) saat upload; grid memakai thumbnail, lightbox memakai file penuh. Target ukuran thumbnail ≤ 50 KB.
-- **Catatan teknis:** Tambah kolom `thumb_path` pada `photos`. Opsi implementasi: render thumbnail di server dengan `sharp` setelah upload, atau generate di client saat render lalu upload dua file. Sediakan backfill untuk foto lama; fallback ke file penuh jika thumbnail tidak ada. Simpan sebagai WebP/JPEG kualitas 0.8.
+- **Spesifikasi:** Generate thumbnail lebar 480 px saat upload; grid memakai thumbnail, lightbox memakai file penuh. Target ukuran thumbnail ≤ 80 KB.
+- **Catatan teknis:** Implementasi memakai `sharp` di route upload, resize lebar 480 px tanpa memperbesar, simpan WebP kualitas 78 di `<event_id>/thumbs/`, dan catat `thumb_path`. Fallback ke file penuh jika thumbnail tidak ada. Backfill foto lama belum tersedia.
 - **Acceptance criteria:**
   - Grid tidak lagi memuat file 0.5–2 MB per foto.
   - Thumbnail dan file penuh selalu sinkron (create/delete).
@@ -1243,7 +1256,8 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 
 - [ ] Rate limit + bot protection aktif.
 - [ ] Moderasi foto tersedia untuk host, termasuk `DELETE /api/photos` dan laporan tamu.
-- [ ] Pagination/infinite scroll dan thumbnail galeri.
+- [x] Pagination cursor dan thumbnail galeri (thumbnail 480 px, 24 foto per halaman).
+- [ ] Backfill thumbnail untuk foto lama dan soak test galeri besar.
 - [ ] HEIC iPhone atau panduan format yang jelas.
 - [ ] Signed upload/direct-to-Storage untuk file hingga 8 MB.
 - [ ] Error monitoring + analytics funnel.
@@ -1323,7 +1337,7 @@ app/
   e/[slug]/page.tsx           Booth acara
   e/[slug]/gallery/page.tsx   Galeri
   api/events/route.ts         Create event
-  api/photos/route.ts         Upload photo + polling galeri
+  api/photos/route.ts         Upload + thumbnail + polling/pagination
   layout.tsx                  Metadata, font, manifest
   globals.css                 Design system
 components/

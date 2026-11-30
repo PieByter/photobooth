@@ -22,10 +22,14 @@ create table if not exists public.photos (
   id uuid primary key default gen_random_uuid(),
   event_id uuid not null references public.events(id) on delete cascade,
   path text not null,
+  thumb_path text,
   theme text,
   layout text,
   created_at timestamptz not null default now()
 );
+
+-- Untuk database yang sudah ada sebelum thumbnail diperkenalkan.
+alter table public.photos add column if not exists thumb_path text;
 
 create index if not exists photos_event_idx
   on public.photos (event_id, created_at desc);

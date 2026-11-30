@@ -114,5 +114,13 @@ export function useLiveGallery(
     setPending([]);
   }, [pending]);
 
-  return { photos, pending, mergePending };
+  const appendPhotos = useCallback((incoming: GalleryPhoto[]) => {
+    if (incoming.length === 0) return;
+    setPhotos((current) => {
+      const seen = new Set(current.map((photo) => photo.id));
+      return [...current, ...incoming.filter((photo) => !seen.has(photo.id))];
+    });
+  }, []);
+
+  return { photos, pending, mergePending, appendPhotos };
 }

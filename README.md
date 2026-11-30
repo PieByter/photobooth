@@ -19,6 +19,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Acara & galeri** — host membuat acara di `/host`, memilih tema, mengunci tema/layout, lalu membagikan QR + link. Tamu menyimpan photostrip ke galeri acara.
 - **Galeri live** — foto baru dicek tiap 12 detik dan muncul sebagai badge “N foto baru” tanpa reload; lightbox tetap stabil saat daftar bertambah.
 - **Mode slideshow acara** — `/e/<slug>/gallery?mode=slideshow`: fullscreen, auto-rotate 5 detik, QR “Ambil foto di sini”, kontrol pause/prev/next, dan Wake Lock.
+- **Thumbnail & pagination** — upload membuat thumbnail WebP ±480 px; grid memuat 24 foto per halaman dengan cursor, jadi acara besar tetap ringan.
 - **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
 - **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
 
@@ -51,7 +52,7 @@ Tanpa Supabase, semua fitur studio tetap bisa dicoba. Halaman `/host` akan menam
 ### Setup Supabase (untuk acara & galeri)
 
 1. Buat project di [supabase.com](https://supabase.com).
-2. Buka **SQL Editor**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu **Run**. File ini membuat tabel `events`, `photos`, index, RLS, dan bucket storage `photobooth`.
+2. Buka **SQL Editor**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu **Run**. File ini membuat tabel `events`, `photos`, index, RLS, bucket storage `photobooth`, dan kolom `thumb_path` untuk thumbnail. Untuk project yang sudah ada, jalankan ulang file ini agar `alter table ... add column if not exists thumb_path` ikut diterapkan.
 3. Buka **Project Settings → API**:
    - salin **Project URL** ke `NEXT_PUBLIC_SUPABASE_URL`
    - salin **service_role key** ke `SUPABASE_SERVICE_ROLE_KEY`
@@ -110,7 +111,7 @@ app/
   e/[slug]/page.tsx         # booth acara
   e/[slug]/gallery/page.tsx # galeri acara
   api/events/route.ts       # buat acara (passcode)
-  api/photos/route.ts       # upload photostrip + polling galeri
+  api/photos/route.ts       # upload + thumbnail + polling/pagination galeri
   globals.css               # liquid glass design system
 components/
   Ambient.tsx               # background + partikel per tema
