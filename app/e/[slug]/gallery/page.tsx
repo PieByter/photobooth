@@ -8,10 +8,12 @@ import {
   GalleryVerticalEnd,
   Home,
   Images,
+  MonitorPlay,
 } from "lucide-react";
 
 import { Ambient } from "@/components/Ambient";
 import { GalleryGrid } from "@/components/gallery/GalleryGrid";
+import { GallerySlideshow } from "@/components/gallery/GallerySlideshow";
 import { Logo } from "@/components/Logo";
 import { getEventBySlug, getGalleryPhotos } from "@/lib/events";
 import {
@@ -25,11 +27,12 @@ export const dynamic = "force-dynamic";
 
 type GalleryPageProps = {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ mode?: string | string[] }>;
 };
 
 export async function generateMetadata({
   params,
-}: GalleryPageProps): Promise<Metadata> {
+}: Pick<GalleryPageProps, "params">): Promise<Metadata> {
   const { slug } = await params;
   const event = await getEventBySlug(slug);
   if (!event) return { title: "Galeri tidak ditemukan" };
@@ -39,13 +42,28 @@ export async function generateMetadata({
   };
 }
 
-export default async function GalleryPage({ params }: GalleryPageProps) {
-  const { slug } = await params;
+export default async function GalleryPage({
+  params,
+  searchParams,
+}: GalleryPageProps) {
+  const [{ slug }, query] = await Promise.all([params, searchParams]);
   const event = await getEventBySlug(slug);
   if (!event) notFound();
 
   const photos = await getGalleryPhotos(event.id);
   const theme = themeById(event.theme as ThemeId);
+  const mode = Array.isArray(query.mode) ? query.mode[0] : query.mode;
+
+  if (mode === "slideshow") {
+    return (
+      <GallerySlideshow
+        photos={photos}
+        eventSlug={event.slug}
+        eventName={event.name}
+        eventThemeId={theme.id}
+      />
+    );
+  }
 
   return (
     <main
@@ -110,6 +128,13 @@ export default async function GalleryPage({ params }: GalleryPageProps) {
               </div>
             </div>
             <div className="gallery-actions">
+              <Link
+                href={`/e/${event.slug}/gallery?mode=slideshow`}
+                className="btn btn--ghost"
+              >
+                <MonitorPlay />
+                Layar acara
+              </Link>
               <Link href={`/e/${event.slug}`} className="btn btn--primary">
                 <Camera />
                 Ambil foto

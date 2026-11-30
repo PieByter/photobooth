@@ -5,7 +5,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.2 |
+| Versi dokumen | 1.3 |
 | Tanggal | 30 November 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
@@ -19,6 +19,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.0 | 30 November 2026 | Dokumen produk awal: visi, persona, requirements, data model, roadmap, risiko. |
 | 1.1 | 30 November 2026 | Menambahkan backlog terperinci GAL/BOO/EVT/TEC, spesifikasi implementasi, acceptance criteria, update roadmap, risiko, dan kriteria rilis. |
 | 1.2 | 30 November 2026 | Implementasi GAL-01: galeri live dengan polling 12 detik, badge foto baru, dan endpoint `GET /api/photos`. |
+| 1.3 | 30 November 2026 | Implementasi GAL-02: mode slideshow layar acara dengan auto-rotate 5 detik, QR overlay, kontrol, dan Wake Lock. |
 
 ---
 
@@ -139,6 +140,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Booth acara | Tema/layout acara, welcome, lock, simpan ke galeri | `/e/[slug]` |
 | Galeri | Grid masonry, lightbox, keyboard navigation, download/open, empty state | `/e/[slug]/gallery` |
 | Galeri live | Polling 12 detik, badge “N foto baru”, lightbox stabil saat daftar bertambah | `/e/[slug]/gallery`, `GET /api/photos` |
+| Slideshow acara | Fullscreen, auto-rotate 5 detik, QR overlay, kontrol pause/prev/next, Wake Lock | `/e/[slug]/gallery?mode=slideshow` |
 | Backend | Supabase Postgres + Storage, service-role server-only | `app/api/photos/route.ts`, `lib/supabase/server.ts` |
 | PWA | Web app manifest (belum ada service worker) | `app/manifest.ts` |
 
@@ -147,7 +149,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Prioritas | Inisiatif | Outcome |
 | --- | --- | --- |
 | P0 | Hardening produksi | Rate limit, moderasi, thumbnail, pagination, HEIC, signed upload, monitoring, test |
-| P1 | Slideshow, OG image & permalink | Mode layar acara; OG image; permalink foto (live gallery sudah live) |
+| P1 | OG image & permalink | Preview WhatsApp menarik; halaman publik per foto (live gallery + slideshow sudah live) |
 | P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk, PWA |
 | P3 | Skala bisnis | Akun host, dashboard multi-acara, setting/privasi, guestbook, delivery, custom theme, multi-bahasa |
 | P4 | Eksperimen | Background removal, GIF/boomerang, AI caption, integrasi cetak |
@@ -402,7 +404,7 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 | FR-10.7 | Moderasi/hapus foto oleh host | P0 | **Belum** |
 | FR-10.8 | Thumbnail untuk grid | P0 | **Belum** |
 | FR-10.9 | Pagination/infinite scroll | P1 | **Belum** |
-| FR-10.10 | Mode slideshow layar acara | P1 | **Belum** |
+| FR-10.10 | Mode slideshow layar acara | P1 | Live |
 | FR-10.11 | OG image dinamis untuk link acara/galeri | P1 | **Belum** |
 
 **Acceptance criteria**
@@ -412,6 +414,7 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 - Lightbox dapat ditutup dengan Escape dan dinavigasi dengan panah kiri/kanan.
 - Tidak ada layout shift besar saat gambar dimuat.
 - Foto baru dari tamu muncul dalam ≤ 15 detik tanpa reload (polling 12 detik).
+- Mode `?mode=slideshow` menampilkan layar penuh, auto-rotate 5 detik, QR booth, kontrol pause/prev/next, dan keluar kembali ke galeri.
 
 Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 
@@ -848,7 +851,7 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Lightbox tetap terbuka saat foto baru masuk.
 
 **GAL-02 — Mode slideshow untuk layar acara**
-`P1` · `Fase 2` · `M`
+`P1` · `Fase 2` · `M` · **Live**
 
 - **Spesifikasi:** Route `/e/[slug]/gallery?mode=slideshow` menampilkan galeri fullscreen untuk layar/TV acara. Foto berganti otomatis tiap 5 detik dengan transisi halus, overlay QR + teks “Ambil foto di sini”, dan kontrol pause/prev/next.
 - **Catatan teknis:** Gunakan Fullscreen API, preload foto berikutnya, dan Wake Lock API agar layar tidak tidur. Sediakan tombol keluar yang tidak mudah tersentuh tamu. Hormati `prefers-reduced-motion` dengan transisi minimal.
@@ -1249,7 +1252,8 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 - [ ] Security headers/CSP.
 - [ ] Privacy Policy & Terms.
 - [ ] Live gallery + badge foto baru berjalan ≤ 15 detik.
-- [ ] Slideshow stabil 8 jam dan QR overlay benar.
+- [x] Mode slideshow tersedia (`?mode=slideshow`) dengan auto-rotate, QR, kontrol, dan Wake Lock.
+- [ ] Soak test slideshow 8 jam dan verifikasi QR di perangkat layar acara.
 - [ ] OG image acara/galeri tampil benar di preview WhatsApp.
 - [ ] Keputusan private bucket + signed URL dicatat dan diuji.
 - [ ] Audit fokus keyboard/lightbox (focus trap).
@@ -1326,6 +1330,8 @@ components/
   booth/Booth.tsx             Kamera, upload, render, review
   host/HostStudio.tsx         Form + QR
   gallery/GalleryGrid.tsx     Grid + lightbox
+  gallery/GallerySlideshow.tsx Mode layar acara
+  gallery/useLiveGallery.ts   Polling foto baru
   Ambient.tsx                 Background per tema
   ThemeArt.tsx                Artwork kartu tema
 lib/

@@ -18,6 +18,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Unduh / bagikan** — pakai Web Share API di HP, fallback ke download.
 - **Acara & galeri** — host membuat acara di `/host`, memilih tema, mengunci tema/layout, lalu membagikan QR + link. Tamu menyimpan photostrip ke galeri acara.
 - **Galeri live** — foto baru dicek tiap 12 detik dan muncul sebagai badge “N foto baru” tanpa reload; lightbox tetap stabil saat daftar bertambah.
+- **Mode slideshow acara** — `/e/<slug>/gallery?mode=slideshow`: fullscreen, auto-rotate 5 detik, QR “Ambil foto di sini”, kontrol pause/prev/next, dan Wake Lock.
 - **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
 - **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
 
@@ -95,6 +96,7 @@ Upload foto juga tetap tersedia saat kamera aktif lewat ikon gambar di pojok kan
 3. Salin link atau QR: `/e/<slug>`.
 4. Tamu foto → **Simpan ke galeri**.
 5. Galeri: `/e/<slug>/gallery`.
+6. Untuk layar acara, buka **Layar acara** atau `/e/<slug>/gallery?mode=slideshow`.
 
 Tema acara bisa dikunci untuk keseragaman, atau dibiarkan agar tamu bebas memilih 8 tema.
 
@@ -115,6 +117,8 @@ components/
   ThemeArt.tsx              # artwork kartu tema
   booth/Booth.tsx           # kamera, countdown, render, review
   gallery/GalleryGrid.tsx   # masonry + lightbox
+  gallery/GallerySlideshow.tsx # mode layar acara
+  gallery/useLiveGallery.ts # polling foto baru
   host/HostStudio.tsx       # form acara + QR
 lib/
   themes.ts                 # konfigurasi 8 tema + filter + layout
