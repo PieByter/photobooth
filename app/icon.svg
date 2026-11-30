@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0a1428"/>
+      <stop offset="0.55" stop-color="#10204a"/>
+      <stop offset="1" stop-color="#1b0f38"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="18" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e7fdff"/>
+      <stop offset="0.45" stop-color="#8fe9ff"/>
+      <stop offset="1" stop-color="#c0a8ff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.2" cy="0.1" r="1">
+      <stop stop-color="#7ce7ff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#7ce7ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="17" fill="url(#bg)"/>
+  <rect width="64" height="64" rx="17" fill="url(#glow)"/>
+  <path d="M29.6 9.2c1.1 9 6.1 14 15.1 15.1-9 1.1-14 6.1-15.1 15.1-1.1-9-6.1-14-15.1-15.1 9-1.1 14-6.1 15.1-15.1Z" fill="url(#spark)"/>
+  <path d="M46.9 40.4c.5 3.6 2.5 5.6 6.1 6.1-3.6.5-5.6 2.5-6.1 6.1-.5-3.6-2.5-5.6-6.1-6.1 3.6-.5 5.6-2.5 6.1-6.1Z" fill="#ffc4ad"/>
+</svg>

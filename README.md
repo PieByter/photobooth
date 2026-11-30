@@ -1,0 +1,186 @@
+# KiraKira Photobooth
+
+Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS terbaru, dan galeri acara. Dibuat dengan **Next.js 16**, **Supabase**, dan siap deploy ke **Vercel**.
+
+> Momen biasa, kilau luar biasa.
+
+## Fitur
+
+- **8 tema siap pakai** — Aurora (signature), Halloween, Natal, Imlek, Valentine, Ulang Tahun, Tahun Baru, Lebaran.
+- **Tema mengubah semuanya** — palet, ambient, partikel, stiker, copy, dan bingkai photostrip.
+- **Kamera langsung di browser** — countdown 3 detik, flash, suara shutter, mirror, ganti kamera depan/belakang.
+- **3 layout** — strip 4 pose, grid 2×2, atau satu foto besar.
+- **5 filter** — Natural, Glow, Golden, Film, Mono.
+- **Render photostrip 1080–1440 px** langsung di canvas, lengkap dengan tanggal, nama acara, dan stiker tema.
+- **Unduh / bagikan** — pakai Web Share API di HP, fallback ke download.
+- **Acara & galeri** — host membuat acara di `/host`, memilih tema, mengunci tema/layout, lalu membagikan QR + link. Tamu menyimpan photostrip ke galeri acara.
+- **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
+- **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
+
+## Tech stack
+
+| Bagian | Teknologi |
+| --- | --- |
+| App | Next.js 16 (App Router, Turbopack), React 19, TypeScript |
+| Styling | Tailwind CSS v4 + design system CSS custom |
+| Database & storage | Supabase Postgres + Storage |
+| Deploy | Vercel |
+| Ikon | Lucide |
+| QR | `qrcode` |
+| Aset | Twemoji (CC-BY 4.0), foto demo Unsplash |
+
+## Menjalankan lokal
+
+Butuh **Node.js 20.9+** (disarankan 22/24).
+
+```bash
+npm install
+cp .env.example .env.local   # Windows: copy .env.example .env.local
+npm run dev
+```
+
+Buka `http://localhost:3000`.
+
+Tanpa Supabase, semua fitur studio tetap bisa dicoba. Halaman `/host` akan menampilkan catatan setup.
+
+### Setup Supabase (untuk acara & galeri)
+
+1. Buat project di [supabase.com](https://supabase.com).
+2. Buka **SQL Editor**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu **Run**. File ini membuat tabel `events`, `photos`, index, RLS, dan bucket storage `photobooth`.
+3. Buka **Project Settings → API**:
+   - salin **Project URL** ke `NEXT_PUBLIC_SUPABASE_URL`
+   - salin **service_role key** ke `SUPABASE_SERVICE_ROLE_KEY`
+4. Isi juga `HOST_PASSCODE` (passcode untuk membuat acara) dan `NEXT_PUBLIC_SITE_URL`.
+5. Restart `npm run dev`.
+
+> **Penting:** `SUPABASE_SERVICE_ROLE_KEY` hanya boleh ada di server. Jangan pernah memberi prefix `NEXT_PUBLIC_`. Aplikasi ini tidak memakai Supabase client di browser; upload dan baca galeri lewat route handler server.
+
+### Environment variables
+
+| Variable | Wajib | Keterangan |
+| --- | --- | --- |
+| `NEXT_PUBLIC_SITE_URL` | disarankan | URL publik, dipakai metadata & QR |
+| `NEXT_PUBLIC_SUPABASE_URL` | untuk acara | Project URL Supabase |
+| `SUPABASE_SERVICE_ROLE_KEY` | untuk acara | Service role key, server-only |
+| `HOST_PASSCODE` | production | Passcode membuat acara. Di development, fallback `kirakii` |
+
+### Deploy ke Vercel
+
+1. Push repo ke GitHub.
+2. Import project di Vercel.
+3. Tambahkan environment variables di atas (production & preview).
+4. Deploy. Kamera butuh HTTPS — Vercel sudah menyediakannya.
+5. Jalankan `supabase/schema.sql` di project Supabase yang dipakai production.
+
+## Alur pemakaian
+
+### Studio bebas
+
+`/` → **Mulai photobooth** → `/booth` → pilih tema/filter/layout → nyalakan kamera → tekan shutter → 4 pose → unduh/bagikan.
+
+Bisa juga upload foto kalau kamera tidak tersedia:
+
+`/booth` → **Unggah foto**.
+
+### Acara
+
+1. Buka `/host`.
+2. Isi nama acara, pilih tema + layout, atur kunci tema/layout, masukkan passcode.
+3. Salin link atau QR: `/e/<slug>`.
+4. Tamu foto → **Simpan ke galeri**.
+5. Galeri: `/e/<slug>/gallery`.
+
+Tema acara bisa dikunci untuk keseragaman, atau dibiarkan agar tamu bebas memilih 8 tema.
+
+## Struktur project
+
+```
+app/
+  page.tsx                  # landing + showcase tema
+  booth/page.tsx            # studio bebas
+  host/page.tsx             # host studio
+  e/[slug]/page.tsx         # booth acara
+  e/[slug]/gallery/page.tsx # galeri acara
+  api/events/route.ts       # buat acara (passcode)
+  api/photos/route.ts       # upload photostrip ke Supabase
+  globals.css               # liquid glass design system
+components/
+  Ambient.tsx               # background + partikel per tema
+  ThemeArt.tsx              # artwork kartu tema
+  booth/Booth.tsx           # kamera, countdown, render, review
+  gallery/GalleryGrid.tsx   # masonry + lightbox
+  host/HostStudio.tsx       # form acara + QR
+lib/
+  themes.ts                 # konfigurasi 8 tema + filter + layout
+  render-strip.ts           # canvas renderer photostrip
+  supabase/server.ts        # service-role client (server only)
+  events.ts                 # query event + galeri
+  sfx.ts                    # suara shutter/countdown via WebAudio
+supabase/schema.sql         # tabel, RLS, storage bucket
+public/stickers/            # 36 SVG Twemoji
+public/demo/                # 4 foto demo (Unsplash)
+```
+
+## Menambah tema baru
+
+Tema sepenuhnya data-driven.
+
+1. **Stiker**: cari codepoint emoji di [Twemoji](https://github.com/jdecked/twemoji), download SVG-nya ke `public/stickers/<codepoint>.svg`.
+2. **Konfigurasi**: tambah objek ke array `THEMES` di `lib/themes.ts`:
+   - `colors` — background, glow, accent, paper bingkai
+   - `pattern` — `sparkle | bats | plaid | clouds | hearts | confetti | fireworks`
+   - `stickers` — urutan codepoint stiker
+   - `particles` — jenis animasi (`fall`, `float`, `sway`, `rise`, `twinkle`)
+   - `greeting`, `badge`, `defaultFilter`
+3. **Tampilkan di landing**: tambah id ke `themeOrder` dan sementara di `app/page.tsx`.
+4. **Preview kartu**: tambah id ke `PHOTOS` / `PHOTO_FILTERS` di `components/ThemeArt.tsx` (opsional).
+5. Kalau butuh pola canvas baru, tambah cabang di `drawPattern()` pada `lib/render-strip.ts`.
+
+Tema baru otomatis muncul di theme sheet studio dan form host.
+
+## Desain liquid glass
+
+Beberapa lapisan yang membuat UI terasa seperti kaca:
+
+- `.glass` — gradient translucent + `backdrop-filter: blur(30px) saturate(165%)`.
+- `.glass::before` — border 1px gradient dengan `mask-composite: exclude`, meniru pantulan tepi kaca.
+- `.glass::after` — specular highlight radial + tint aksen tema.
+- `box-shadow` inset atas/bawah untuk ketebalan material.
+- Background ambient: tiga blob warna tema, beam, grain SVG `feTurbulence`, vignette.
+- Aksen, tombol, dan partikel mengambil CSS variables dari tema aktif (`--t-accent`, `--t-glow1`, dst).
+- Motion: easing spring, float chip, partikel bertema, scroll reveal berbasis `animation-timeline: view()`.
+- Semua animasi dimatikan otomatis pada `prefers-reduced-motion`.
+
+File utama: [`app/globals.css`](app/globals.css).
+
+## Catatan keamanan & produksi
+
+- RLS aktif dan **tanpa policy** — tabel hanya diakses lewat service role di server.
+- Bucket `photobooth` public-read; path file memakai UUID sehingga tidak mudah ditebak. Untuk privasi lebih tinggi, ubah bucket jadi private dan ganti URL publik dengan signed URL.
+- Upload galeri bersifat anonim (tamu tidak login). Untuk acara besar, tambahkan rate limit / Turnstile / moderasi, dan batas ukuran di level WAF.
+- `HOST_PASSCODE` bukan sistem auth penuh. Untuk multi-host, ganti dengan Supabase Auth + RLS per pemilik acara.
+- Body limit Vercel serverless sekitar 4.5 MB. Renderer menghasilkan JPEG ~0.5–2 MB. Route menolak file > 8 MB; kalau perlu file lebih besar, upload langsung ke Supabase Storage dengan signed upload URL.
+- Filter canvas memakai `CanvasRenderingContext2D.filter`; browser lama yang tidak mendukung akan menghasilkan foto tanpa filter (tetap bisa diunduh).
+
+## Aset & lisensi
+
+- **Twemoji** — grafik CC-BY 4.0, kode MIT. Sumber: [github.com/jdecked/twemoji](https://github.com/jdecked/twemoji). Attribution lengkap ada di [`public/stickers/LICENSE.md`](public/stickers/LICENSE.md).
+- **Foto demo** — [Unsplash](https://unsplash.com) (Unsplash License):
+  - `photo-1524504388940-b1c1722653e1`
+  - `photo-1534528741775-53994a69daeb`
+  - `photo-1527980965255-d3b416303d12`
+  - `photo-1517841905240-472988babdf9`
+- Font: Inter + Instrument Serif via Google Fonts / `next/font`.
+
+## Script
+
+```bash
+npm run dev        # development
+npm run build      # production build
+npm run start      # jalankan hasil build
+npm run typecheck  # TypeScript check
+```
+
+---
+
+Dibuat dengan kilau. Kalau mau, tema bisa ditambah tanpa menyentuh komponen kamera sama sekali.
