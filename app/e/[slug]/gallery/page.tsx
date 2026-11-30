@@ -9,10 +9,12 @@ import {
   Home,
   Images,
   MonitorPlay,
+  ShieldCheck,
 } from "lucide-react";
 
 import { Ambient } from "@/components/Ambient";
 import { GalleryGrid } from "@/components/gallery/GalleryGrid";
+import { GalleryModeration } from "@/components/gallery/GalleryModeration";
 import { GallerySlideshow } from "@/components/gallery/GallerySlideshow";
 import { Logo } from "@/components/Logo";
 import { getEventBySlug, getGalleryPhotoPage } from "@/lib/events";
@@ -71,6 +73,17 @@ export default async function GalleryPage({
 
   const theme = themeById(event.theme as ThemeId);
   const mode = Array.isArray(query.mode) ? query.mode[0] : query.mode;
+
+  if (mode === "moderate") {
+    return (
+      <GalleryModeration
+        eventSlug={event.slug}
+        eventName={event.name}
+        eventThemeId={theme.id}
+      />
+    );
+  }
+
   const page = await getGalleryPhotoPage(
     event.id,
     mode === "slideshow" ? 80 : 24,
@@ -151,6 +164,13 @@ export default async function GalleryPage({
               </div>
             </div>
             <div className="gallery-actions">
+              <Link
+                href={`/e/${event.slug}/gallery?mode=moderate`}
+                className="btn btn--ghost"
+              >
+                <ShieldCheck />
+                Kelola
+              </Link>
               <Link
                 href={`/e/${event.slug}/gallery?mode=slideshow`}
                 className="btn btn--ghost"

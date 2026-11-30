@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { expectedHostPasscode } from "@/lib/host-auth";
 import {
   isLayoutId,
   isThemeId,
@@ -22,13 +23,6 @@ type CreateEventBody = {
   passcode?: string;
 };
 
-function expectedPasscode(): string | null {
-  const configured = process.env.HOST_PASSCODE;
-  if (configured) return configured;
-  if (process.env.NODE_ENV !== "production") return "kirakii";
-  return null;
-}
-
 export async function POST(request: Request) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
@@ -40,7 +34,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const expected = expectedPasscode();
+  const expected = expectedHostPasscode();
   if (!expected) {
     return NextResponse.json(
       { error: "HOST_PASSCODE belum diatur di server." },

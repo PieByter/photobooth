@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Flag,
   Images,
   Link2,
   Loader2,
@@ -49,18 +50,29 @@ export function GalleryGrid({
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [reportState, setReportState] = useState<{
+    photoId: string;
+    status: "sending" | "sent" | "error";
+    message?: string;
+  } | null>(null);
 
   const activeIndex = activeId
     ? photos.findIndex((photo) => photo.id === activeId)
     : -1;
   const active = activeIndex >= 0 ? photos[activeIndex] : null;
   const activeTheme = active ? themeById(active.theme) : null;
+  const activeReport =
+    active && reportState?.photoId === active.id ? reportState : null;
 
   useEffect(() => {
     if (activeId && !photos.some((photo) => photo.id === activeId)) {
       setActiveId(null);
     }
   }, [activeId, photos]);
+
+  useEffect(() => {
+    setReportState(null);
+  }, [activeId]);
 
   const goTo = useCallback(
     (offset: number) => {
@@ -109,6 +121,38 @@ export function GalleryGrid({
       setLoadingMore(false);
     }
   }, [appendPhotos, eventSlug, hasMore, loadingMore, photos]);
+
+  async function reportPhoto(photoId: string) {
+    if (reportState?.status === "sending") return;
+    if (!window.confirm("Laporkan foto ini ke host acara?")) return;
+
+    setReportState({ photoId, status: "sending" });
+    try {
+      const response = await fetch("/api/photos/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventSlug,
+          photoId,
+          reason: "user_report",
+        }),
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(payload.error ?? "Gagal mengirim laporan.");
+      }
+      setReportState({ photoId, status: "sent" });
+    } catch (error) {
+      setReportState({
+        photoId,
+        status: "error",
+        message:
+          error instanceof Error ? error.message : "Gagal mengirim laporan.",
+      });
+    }
+  }
 
   useEffect(() => {
     if (!activeId) return;
@@ -272,6 +316,24 @@ export function GalleryGrid({
                 <Download />
                 Buka file
               </a>
+              <button
+                type="button"
+                onClick={() => void reportPhoto(active.id)}
+                disabled={
+                  activeReport?.status === "sending" ||
+                  activeReport?.status === "sent"
+                }
+                title={activeReport?.message ?? "Laporkan foto"}
+              >
+                <Flag />
+                {activeReport?.status === "sending"
+                  ? "Mengirim..."
+                  : activeReport?.status === "sent"
+                    ? "Terkirim"
+                    : activeReport?.status === "error"
+                      ? "Coba lagi"
+                      : "Laporkan"}
+              </button>
               <Link
                 href={`/e/${eventSlug}/p/${active.id}`}
                 target="_blank"

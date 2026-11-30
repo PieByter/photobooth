@@ -5,7 +5,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.6 |
+| Versi dokumen | 1.7 |
 | Tanggal | 30 November 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
@@ -23,6 +23,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.4 | 30 November 2026 | Implementasi GAL-04/GAL-05: thumbnail WebP saat upload, grid memakai thumbnail, dan pagination cursor 24 foto per halaman. |
 | 1.5 | 30 November 2026 | Implementasi GAL-06/GAL-07: OG image dinamis untuk acara/galeri/foto dan halaman permalink per photostrip. |
 | 1.6 | 30 November 2026 | Implementasi PWA: manifest installable, ikon PNG/maskable, service worker, offline shell, dan install prompt Android/iOS. |
+| 1.7 | 30 November 2026 | Implementasi GAL-03: moderasi host (sembunyikan/hapus), laporan tamu, halaman mode host, dan filter foto tersembunyi. |
 
 ---
 
@@ -149,13 +150,14 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Permalink foto | Halaman publik per photostrip dengan unduh & galeri | `/e/[slug]/p/[photoId]` |
 | PWA | Manifest installable, ikon 192/512/maskable, service worker, install prompt | `/manifest.webmanifest`, `/sw.js` |
 | Offline | Landing + studio di-cache; fallback offline; upload queue belum | `public/sw.js` |
+| Moderasi host | Sembunyikan/hapus foto + laporan tamu + mode host passcode | `/e/[slug]/gallery?mode=moderate` |
 | Backend | Supabase Postgres + Storage, service-role server-only | `app/api/photos/route.ts`, `lib/supabase/server.ts` |
 
 ### 6.2 Fase berikutnya
 
 | Prioritas | Inisiatif | Outcome |
 | --- | --- | --- |
-| P0 | Hardening produksi | Rate limit, moderasi, HEIC, signed upload, monitoring, test (thumbnail & pagination sudah live) |
+| P0 | Hardening produksi | Rate limit, HEIC, signed upload, monitoring, test (moderasi, thumbnail & pagination sudah live) |
 | P1 | Privasi galeri | Private bucket + signed URL; opsi PIN (OG & permalink sudah live) |
 | P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk (PWA installable sudah live) |
 | P3 | Skala bisnis | Akun host, dashboard multi-acara, setting/privasi, guestbook, delivery, custom theme, multi-bahasa |
@@ -408,7 +410,8 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 | FR-10.4 | Empty state dengan CTA ke booth | P1 | Live |
 | FR-10.5 | Pagination cursor 24 foto per halaman | P0 | Live |
 | FR-10.6 | Foto baru muncul otomatis tanpa reload | P1 | Live (polling 12 detik) |
-| FR-10.7 | Moderasi/hapus foto oleh host | P0 | **Belum** |
+| FR-10.7 | Moderasi/hapus foto oleh host | P0 | Live |
+| FR-10.13 | Laporan foto oleh tamu | P1 | Live |
 | FR-10.8 | Thumbnail untuk grid | P0 | Live |
 | FR-10.9 | Pagination/infinite scroll | P1 | Live (tombol muat lebih banyak) |
 | FR-10.10 | Mode slideshow layar acara | P1 | Live |
@@ -439,7 +442,8 @@ Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 | FR-11.3 | Upload ke Storage lalu insert DB; rollback file jika insert gagal | P0 | Live |
 | FR-11.4 | Validasi MIME, ukuran, slug, tema, layout | P0 | Live |
 | FR-11.5 | Rate limit & bot protection | P0 | **Belum** |
-| FR-11.6 | Endpoint hapus/moderasi foto | P0 | **Belum** |
+| FR-11.6 | Endpoint hapus/moderasi foto | P0 | Live |
+| FR-11.10 | Endpoint laporan foto | P1 | Live |
 | FR-11.7 | Signed upload URL untuk file besar | P1 | **Belum** |
 | FR-11.8 | `GET /api/photos` untuk polling galeri live + pagination cursor | P1 | Live |
 | FR-11.9 | `GET /api/og` untuk OG image acara/galeri/foto | P1 | Live |
@@ -533,7 +537,8 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 - `SUPABASE_SERVICE_ROLE_KEY` hanya di server; tidak pernah `NEXT_PUBLIC_`.
 - RLS aktif tanpa policy publik; akses hanya lewat service role.
 - Validasi input di API; ukuran dan MIME file dibatasi.
-- **Gaps:** belum ada rate limit, Turnstile, CSP/security headers, moderasi, atau auth host.
+- Moderasi memakai header `x-host-passcode` dan `timingSafeEqual`; tidak ada passcode di URL.
+- **Gaps:** belum ada rate limit, Turnstile, CSP/security headers, atau auth host.
 - `HOST_PASSCODE` adalah passcode global, bukan sistem autentikasi.
 
 ### NFR-05 — Privasi
@@ -592,7 +597,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 ### 11.1 Entity relationship
 
 ```
-events (1) ──── (N) photos
+events (1) ──── (N) photos (1) ──── (N) photo_reports
    │
    └── storage/photobooth/<event_id>/<uuid>.<ext>
 ```
@@ -623,9 +628,21 @@ Index: `events_slug_idx (slug)`.
 | `thumb_path` | text | nullable | Path thumbnail WebP 480 px |
 | `theme` | text | nullable | Tema saat render |
 | `layout` | text | nullable | Layout saat render |
+| `hidden_at` | timestamptz | nullable | Diisi host untuk menyembunyikan foto |
 | `created_at` | timestamptz | not null, default `now()` | Waktu upload |
 
-Index: `photos_event_idx (event_id, created_at desc)`.
+Index: `photos_event_idx (event_id, created_at desc)` dan partial index `photos_visible_idx` untuk `hidden_at is null`.
+
+### 11.3b Tabel `photo_reports`
+
+| Kolom | Tipe | Constraint | Keterangan |
+| --- | --- | --- | --- |
+| `id` | uuid | PK, default `gen_random_uuid()` | ID laporan |
+| `photo_id` | uuid | FK `photos(id)` on delete cascade | Foto yang dilaporkan |
+| `reason` | text | not null, default `user_report` | Alasan/label laporan |
+| `created_at` | timestamptz | not null, default `now()` | Waktu laporan |
+
+Index: `photo_reports_photo_idx (photo_id, created_at desc)`. RLS aktif tanpa policy publik.
 
 ### 11.4 Storage
 
@@ -779,14 +796,54 @@ Menghasilkan OG image 1200×630 untuk preview WhatsApp/sosial.
 
 | Modul | Tanggung jawab |
 | --- | --- |
-| `lib/events.ts` | Query event, halaman galeri, foto tunggal, jumlah foto |
+| `lib/events.ts` | Query event, halaman galeri, foto tunggal, jumlah foto, moderasi, report count |
+| `lib/host-auth.ts` | Validasi `x-host-passcode` secara timing-safe |
 | `lib/supabase/server.ts` | Service-role client, cek konfigurasi, public URL |
 | `app/api/events/route.ts` | Validasi + create event |
-| `app/api/photos/route.ts` | Validasi + thumbnail + upload Storage + insert DB + rollback |
+| `app/api/photos/route.ts` | Upload/thumbnail/polling/pagination + PATCH/DELETE moderasi |
+| `app/api/photos/report/route.ts` | Laporan foto dari tamu |
 | `app/api/og/route.tsx` | OG image acara/galeri/foto via `ImageResponse` |
 | `app/e/[slug]/page.tsx` | Server component booth acara |
-| `app/e/[slug]/gallery/page.tsx` | Server component galeri |
+| `app/e/[slug]/gallery/page.tsx` | Server component galeri/mode host/slideshow |
 | `app/e/[slug]/p/[photoId]/page.tsx` | Server component permalink foto |
+
+### 11.10 API — moderasi & laporan
+
+**`GET /api/photos?eventSlug=<slug>&moderate=1`**
+
+- Header: `x-host-passcode: <HOST_PASSCODE>`.
+- Mengembalikan semua foto termasuk yang `hidden_at` terisi, plus `report_count`.
+- 401 jika passcode salah.
+
+**`PATCH /api/photos`**
+
+```json
+{ "eventSlug": "acara-a1b2", "photoId": "uuid", "hidden": true }
+```
+
+- Header: `x-host-passcode`.
+- Mengisi/mengosongkan `hidden_at`.
+- 401 passcode salah, 404 foto/acara tidak ditemukan.
+
+**`DELETE /api/photos`**
+
+```json
+{ "eventSlug": "acara-a1b2", "photoId": "uuid" }
+```
+
+- Header: `x-host-passcode`.
+- Menghapus baris DB, file asli, dan thumbnail di Storage.
+- Foto yang dihapus tidak bisa dikembalikan.
+
+**`POST /api/photos/report`**
+
+```json
+{ "eventSlug": "acara-a1b2", "photoId": "uuid", "reason": "user_report" }
+```
+
+- Publik; tidak memerlukan passcode.
+- Menyimpan laporan ke `photo_reports`.
+- 404 jika foto/acara tidak ditemukan.
 
 ## 12. Analytics & metrik keberhasilan
 
@@ -839,7 +896,7 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 **Tujuan:** aman dan stabil untuk dipakai acara nyata.
 
 - Rate limit + Turnstile pada create event dan upload. (`TEC-03`)
-- Moderasi: hapus/sembunyikan foto + hapus file Storage + laporan tamu. (`GAL-03`)
+- Moderasi: hapus/sembunyikan foto + hapus file Storage + laporan tamu. (`GAL-03`) — **sudah live**.
 - Thumbnail galeri (480 px) dan pagination cursor. (`GAL-04`, `GAL-05`) — **sudah live**.
 - Dukungan HEIC iPhone atau panduan konversi yang jelas. (`TEC-01`)
 - Signed upload URL / direct-to-Storage untuk file besar. (`TEC-02`)
@@ -896,7 +953,7 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 
 ### Prioritas teknikal (urutan eksekusi yang disarankan)
 
-1. **Keamanan & reliability:** TEC-03 (rate limit/Turnstile), GAL-03 (moderasi), TEC-04 (test/CI), TEC-06 (monitoring/CSP).
+1. **Keamanan & reliability:** TEC-03 (rate limit/Turnstile), TEC-04 (test/CI), TEC-06 (monitoring/CSP); moderasi sudah live.
 2. **Performa & privasi galeri:** GAL-04 (pagination), GAL-05 (thumbnail), TEC-07 (private bucket), GAL-01 (live), GAL-02 (slideshow), GAL-06 (OG).
 3. **Ketahanan input:** TEC-01 (HEIC), TEC-02 (signed upload), TEC-05 (Supabase types).
 4. **Pengalaman tamu:** BOO-01 s.d. BOO-05 (retake, editor, logo host, layout, timer).
@@ -934,7 +991,7 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Tidak ada navigasi UI booth yang mengganggu tampilan layar.
 
 **GAL-03 — Moderasi host & laporan tamu**
-`P0` · `Fase 1` · `L`
+`P0` · `Fase 1` · `L` · **Live** (passcode host)
 
 - **Spesifikasi:** Host dapat menyembunyikan atau menghapus foto. Tamu dapat menekan **Laporkan** pada lightbox. Sediakan `DELETE /api/photos` (body `photoId`) dengan otorisasi host, dan endpoint laporan `POST /api/photos/[id]/report`.
 - **Catatan teknis:** Rekomendasi: soft-delete (`hidden_at`, `hidden_by`) agar bisa dipulihkan, lalu job hard-delete menghapus objek Storage. Otorisasi memakai token host bertanda tangan (HMAC/JWT berisi `event_id` + expiry) atau header passcode untuk MVP; jangan menaruh passcode di URL. Laporan masuk ke tabel `photo_reports` dengan alasan, status, dan rate limit.
@@ -1276,6 +1333,7 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 | Supabase down saat acara | Tinggi | Rendah | Retry, antrean offline, status yang jelas; booth tetap jalan |
 | Storage membengkak | Sedang | Tinggi | Cleanup event kedaluwarsa, kompresi, kuota |
 | Passcode global bocor | Tinggi | Sedang | Auth host, rotasi passcode, rate limit |
+| Foto yang sudah disembunyikan masih terlihat di sesi tamu yang sedang terbuka | Sedang | Sedang | Muat ulang galeri; moderasi tetap mencegah tampil di load berikutnya |
 | Galeri penuh gambar besar | Sedang | Tinggi | Thumbnail, lazy loading, CDN/cache |
 | Copy misleading "diperbarui otomatis" | Rendah | Tinggi | Implementasi live update atau ubah copy |
 | Polling/Realtime membebani DB atau butuh RLS baru | Sedang | Sedang | Polling hemat, pause saat hidden, cursor, RLS select terbatas |
@@ -1316,7 +1374,8 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 ### Gate produksi berikutnya
 
 - [ ] Rate limit + bot protection aktif.
-- [ ] Moderasi foto tersedia untuk host, termasuk `DELETE /api/photos` dan laporan tamu.
+- [x] Moderasi foto tersedia untuk host, termasuk sembunyikan/hapus dan laporan tamu.
+- [ ] Uji moderasi end-to-end dengan Supabase dan passcode production.
 - [x] Pagination cursor dan thumbnail galeri (thumbnail 480 px, 24 foto per halaman).
 - [ ] Backfill thumbnail untuk foto lama dan soak test galeri besar.
 - [ ] HEIC iPhone atau panduan format yang jelas.
@@ -1383,7 +1442,8 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 | `/e/[slug]/gallery?mode=slideshow` | Dynamic | Slideshow layar acara |
 | `/e/[slug]/p/[photoId]` | Dynamic | Permalink foto |
 | `/api/events` | POST | Buat acara |
-| `/api/photos` | GET / POST | Polling/pagination galeri, upload photostrip |
+| `/api/photos` | GET / POST / PATCH / DELETE | Galeri, upload, moderasi |
+| `/api/photos/report` | POST | Laporan foto dari tamu |
 | `/api/og` | GET | OG image acara/galeri/foto |
 | `/manifest.webmanifest` | GET | Web app manifest |
 | `/sw.js` | GET | Service worker |
@@ -1408,7 +1468,8 @@ app/
   e/[slug]/gallery/page.tsx   Galeri
   e/[slug]/p/[photoId]/page.tsx Permalink foto
   api/events/route.ts         Create event
-  api/photos/route.ts         Upload + thumbnail + polling/pagination
+  api/photos/route.ts         Upload + thumbnail + polling/pagination + moderasi
+  api/photos/report/route.ts  Laporan foto
   api/og/route.tsx            OG image acara/galeri/foto
   layout.tsx                  Metadata, font, manifest
   globals.css                 Design system
@@ -1417,6 +1478,7 @@ components/
   host/HostStudio.tsx         Form + QR
   gallery/GalleryGrid.tsx     Grid + lightbox
   gallery/GallerySlideshow.tsx Mode layar acara
+  gallery/GalleryModeration.tsx Mode host
   gallery/useLiveGallery.ts   Polling foto baru
   pwa/InstallPrompt.tsx       Banner install Android/iOS
   pwa/ServiceWorkerRegister.tsx Registrasi SW production
@@ -1425,7 +1487,8 @@ components/
 lib/
   themes.ts                   Tema, filter, layout
   render-strip.ts             Canvas renderer
-  events.ts                   Query event, galeri, foto, jumlah foto
+  events.ts                   Query event, galeri, foto, jumlah foto, moderasi
+  host-auth.ts                Validasi passcode host
   supabase/server.ts          Service-role client
   share.ts                    Web Share + fallback
   sfx.ts                      Suara WebAudio

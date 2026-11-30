@@ -25,18 +25,35 @@ create table if not exists public.photos (
   thumb_path text,
   theme text,
   layout text,
+  hidden_at timestamptz,
   created_at timestamptz not null default now()
 );
 
--- Untuk database yang sudah ada sebelum thumbnail diperkenalkan.
+-- Untuk database yang sudah ada sebelum thumbnail/moderasi diperkenalkan.
 alter table public.photos add column if not exists thumb_path text;
+alter table public.photos add column if not exists hidden_at timestamptz;
 
 create index if not exists photos_event_idx
   on public.photos (event_id, created_at desc);
 
+create index if not exists photos_visible_idx
+  on public.photos (event_id, created_at desc)
+  where hidden_at is null;
+
+create table if not exists public.photo_reports (
+  id uuid primary key default gen_random_uuid(),
+  photo_id uuid not null references public.photos(id) on delete cascade,
+  reason text not null default 'user_report',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists photo_reports_photo_idx
+  on public.photo_reports (photo_id, created_at desc);
+
 -- Semua akses lewat server (service role). RLS aktif tanpa policy publik.
 alter table public.events enable row level security;
 alter table public.photos enable row level security;
+alter table public.photo_reports enable row level security;
 
 -- Storage bucket untuk file photostrip.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

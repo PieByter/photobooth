@@ -6,7 +6,10 @@ import {
   getEventBySlug,
   getGalleryPhotosBefore,
   getGalleryPhotosSince,
+  getModerationPhotos,
+  getPhotoRecord,
 } from "@/lib/events";
+import { isHostRequest } from "@/lib/host-auth";
 import { isLayoutId, isThemeId } from "@/lib/themes";
 import {
   getServiceClient,
@@ -42,6 +45,7 @@ export async function GET(request: Request) {
   const after = searchParams.get("after")?.trim() || null;
   const before = searchParams.get("before")?.trim() || null;
   const beforeId = searchParams.get("beforeId")?.trim() || null;
+  const moderate = searchParams.get("moderate") === "1";
   const parsedLimit = Number.parseInt(searchParams.get("limit") ?? "", 10);
   const limit = Number.isFinite(parsedLimit)
     ? Math.min(Math.max(parsedLimit, 1), MAX_POLL_LIMIT)
@@ -69,6 +73,20 @@ export async function GET(request: Request) {
   const event = await getEventBySlug(eventSlug);
   if (!event) {
     return NextResponse.json({ error: "Acara tidak ditemukan." }, { status: 404 });
+  }
+
+  if (moderate) {
+    if (!isHostRequest(request)) {
+      return NextResponse.json(
+        { error: "Passcode host salah." },
+        { status: 401 },
+      );
+    }
+    const photos = await getModerationPhotos(event.id, limit);
+    return NextResponse.json(
+      { photos, hasMore: false },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   }
 
   if (before && beforeId) {
@@ -234,4 +252,149 @@ export async function POST(request: Request) {
     },
     { status: 201 },
   );
+}
+
+async function readJsonBody(
+  request: Request,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const value: unknown = await request.json();
+    return value && typeof value === "object"
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function PATCH(request: Request) {
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json(
+      { error: "Galeri belum dikonfigurasi. Hubungi host acara." },
+      { status: 503 },
+    );
+  }
+  if (!isHostRequest(request)) {
+    return NextResponse.json(
+      { error: "Passcode host salah." },
+      { status: 401 },
+    );
+  }
+
+  const body = await readJsonBody(request);
+  const eventSlug = String(body?.eventSlug ?? "").trim();
+  const photoId = String(body?.photoId ?? "").trim();
+  const hidden = body?.hidden;
+
+  if (
+    !eventSlug ||
+    !UUID_PATTERN.test(photoId) ||
+    typeof hidden !== "boolean"
+  ) {
+    return NextResponse.json(
+      { error: "Data moderasi tidak valid." },
+      { status: 400 },
+    );
+  }
+
+  const event = await getEventBySlug(eventSlug);
+  if (!event) {
+    return NextResponse.json({ error: "Acara tidak ditemukan." }, { status: 404 });
+  }
+
+  const client = getServiceClient();
+  if (!client) {
+    return NextResponse.json({ error: "Galeri belum siap." }, { status: 503 });
+  }
+
+  const { data, error } = await client
+    .from("photos")
+    .update({ hidden_at: hidden ? new Date().toISOString() : null })
+    .eq("event_id", event.id)
+    .eq("id", photoId)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    console.error("moderate photo", error.message);
+    return NextResponse.json(
+      { error: "Gagal memperbarui status foto." },
+      { status: 500 },
+    );
+  }
+  if (!data) {
+    return NextResponse.json({ error: "Foto tidak ditemukan." }, { status: 404 });
+  }
+
+  revalidatePath(`/e/${event.slug}/gallery`);
+  return NextResponse.json({ photo: { id: photoId, hidden } });
+}
+
+export async function DELETE(request: Request) {
+  if (!isSupabaseConfigured()) {
+    return NextResponse.json(
+      { error: "Galeri belum dikonfigurasi. Hubungi host acara." },
+      { status: 503 },
+    );
+  }
+  if (!isHostRequest(request)) {
+    return NextResponse.json(
+      { error: "Passcode host salah." },
+      { status: 401 },
+    );
+  }
+
+  const body = await readJsonBody(request);
+  const eventSlug = String(body?.eventSlug ?? "").trim();
+  const photoId = String(body?.photoId ?? "").trim();
+
+  if (!eventSlug || !UUID_PATTERN.test(photoId)) {
+    return NextResponse.json(
+      { error: "Data moderasi tidak valid." },
+      { status: 400 },
+    );
+  }
+
+  const event = await getEventBySlug(eventSlug);
+  if (!event) {
+    return NextResponse.json({ error: "Acara tidak ditemukan." }, { status: 404 });
+  }
+
+  const photo = await getPhotoRecord(event.id, photoId);
+  if (!photo) {
+    return NextResponse.json({ error: "Foto tidak ditemukan." }, { status: 404 });
+  }
+
+  const client = getServiceClient();
+  if (!client) {
+    return NextResponse.json({ error: "Galeri belum siap." }, { status: 503 });
+  }
+
+  const { error } = await client
+    .from("photos")
+    .delete()
+    .eq("event_id", event.id)
+    .eq("id", photoId);
+  if (error) {
+    console.error("delete photo", error.message);
+    return NextResponse.json(
+      { error: "Gagal menghapus foto." },
+      { status: 500 },
+    );
+  }
+
+  const paths = [photo.path, photo.thumb_path].filter(
+    (value): value is string => Boolean(value),
+  );
+  if (paths.length > 0) {
+    const { error: storageError } = await client.storage
+      .from(PHOTO_BUCKET)
+      .remove(paths);
+    if (storageError) {
+      console.error("delete photo storage", storageError.message);
+    }
+  }
+
+  revalidatePath(`/e/${event.slug}/gallery`);
+  return NextResponse.json({ deleted: true });
 }

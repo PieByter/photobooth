@@ -22,6 +22,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Thumbnail & pagination** — upload membuat thumbnail WebP ±480 px; grid memuat 24 foto per halaman dengan cursor, jadi acara besar tetap ringan.
 - **OG image & permalink foto** — link acara/galeri punya preview WhatsApp yang menarik; setiap photostrip punya halaman publik `/e/<slug>/p/<photoId>`.
 - **PWA & offline** — installable di Android/iOS lewat “Add to Home Screen”, service worker menyimpan landing + studio, dan ada fallback offline. Antrean upload offline belum termasuk.
+- **Moderasi host & laporan tamu** — `/e/<slug>/gallery?mode=moderate` dengan passcode host untuk menyembunyikan/menghapus foto; tamu bisa menekan **Laporkan** dari lightbox.
 - **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
 - **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
 
@@ -56,7 +57,7 @@ Tanpa Supabase, semua fitur studio tetap bisa dicoba. Halaman `/host` akan menam
 ### Setup Supabase (untuk acara & galeri)
 
 1. Buat project di [supabase.com](https://supabase.com).
-2. Buka **SQL Editor**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu **Run**. File ini membuat tabel `events`, `photos`, index, RLS, bucket storage `photobooth`, dan kolom `thumb_path` untuk thumbnail. Untuk project yang sudah ada, jalankan ulang file ini agar `alter table ... add column if not exists thumb_path` ikut diterapkan.
+2. Buka **SQL Editor**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu **Run**. File ini membuat tabel `events`, `photos`, `photo_reports`, index, RLS, bucket storage `photobooth`, kolom `thumb_path`, dan kolom `hidden_at` untuk moderasi. Untuk project yang sudah ada, jalankan ulang file ini agar `alter table ... add column if not exists` ikut diterapkan.
 3. Buka **Project Settings → API**:
    - salin **Project URL** ke `NEXT_PUBLIC_SUPABASE_URL`
    - salin **service_role key** ke `SUPABASE_SERVICE_ROLE_KEY`
@@ -103,6 +104,7 @@ Upload foto juga tetap tersedia saat kamera aktif lewat ikon gambar di pojok kan
 5. Galeri: `/e/<slug>/gallery`.
 6. Untuk layar acara, buka **Layar acara** atau `/e/<slug>/gallery?mode=slideshow`.
 7. Klik ikon tautan di lightbox untuk membuka halaman foto yang bisa dibagikan.
+8. Untuk moderasi, buka **Kelola** atau `/e/<slug>/gallery?mode=moderate`, lalu masukkan passcode host.
 
 Tema acara bisa dikunci untuk keseragaman, atau dibiarkan agar tamu bebas memilih 8 tema.
 
@@ -117,7 +119,8 @@ app/
   e/[slug]/gallery/page.tsx # galeri acara
   e/[slug]/p/[photoId]/page.tsx # permalink foto
   api/events/route.ts       # buat acara (passcode)
-  api/photos/route.ts       # upload + thumbnail + polling/pagination galeri
+  api/photos/route.ts       # upload + thumbnail + polling/pagination + moderasi
+  api/photos/report/route.ts # laporan foto dari tamu
   api/og/route.tsx          # OG image acara/galeri/foto
   globals.css               # liquid glass design system
 components/
@@ -126,6 +129,7 @@ components/
   booth/Booth.tsx           # kamera, countdown, render, review
   gallery/GalleryGrid.tsx   # masonry + lightbox
   gallery/GallerySlideshow.tsx # mode layar acara
+  gallery/GalleryModeration.tsx # moderasi host
   gallery/useLiveGallery.ts # polling foto baru
   host/HostStudio.tsx       # form acara + QR
   pwa/InstallPrompt.tsx     # banner install Android/iOS
@@ -134,7 +138,8 @@ lib/
   themes.ts                 # konfigurasi 8 tema + filter + layout
   render-strip.ts           # canvas renderer photostrip
   supabase/server.ts        # service-role client (server only)
-  events.ts                 # query event + galeri
+  events.ts                 # query event, galeri, foto, moderasi
+  host-auth.ts              # validasi passcode host
   sfx.ts                    # suara shutter/countdown via WebAudio
 supabase/schema.sql         # tabel, RLS, storage bucket
 public/sw.js                # service worker + offline fallback
@@ -179,8 +184,8 @@ File utama: [`app/globals.css`](app/globals.css).
 
 - RLS aktif dan **tanpa policy** — tabel hanya diakses lewat service role di server.
 - Bucket `photobooth` public-read; path file memakai UUID sehingga tidak mudah ditebak. Untuk privasi lebih tinggi, ubah bucket jadi private dan ganti URL publik dengan signed URL.
-- Upload galeri bersifat anonim (tamu tidak login). Untuk acara besar, tambahkan rate limit / Turnstile / moderasi, dan batas ukuran di level WAF.
-- `HOST_PASSCODE` bukan sistem auth penuh. Untuk multi-host, ganti dengan Supabase Auth + RLS per pemilik acara.
+- Upload galeri bersifat anonim (tamu tidak login). Moderasi dan laporan sudah tersedia; untuk acara besar tetap tambahkan rate limit / Turnstile dan batas ukuran di level WAF.
+- `HOST_PASSCODE` bukan sistem auth penuh. Mode moderasi memakai header `x-host-passcode` dan menyimpannya di `sessionStorage`; untuk multi-host, ganti dengan Supabase Auth + RLS per pemilik acara.
 - Body limit Vercel serverless sekitar 4.5 MB. Renderer menghasilkan JPEG ~0.5–2 MB. Route menolak file > 8 MB; kalau perlu file lebih besar, upload langsung ke Supabase Storage dengan signed upload URL.
 - Filter canvas memakai `CanvasRenderingContext2D.filter`; browser lama yang tidak mendukung akan menghasilkan foto tanpa filter (tetap bisa diunduh).
 
