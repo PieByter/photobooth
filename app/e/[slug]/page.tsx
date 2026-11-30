@@ -23,11 +23,29 @@ export async function generateMetadata({
   const { slug } = await params;
   const event = await getEventBySlug(slug);
   if (!event) return { title: "Acara tidak ditemukan" };
+
+  const description =
+    event.welcome ??
+    `Photobooth ${event.name}. Pilih tema, berpose, dan simpan photostrip ke galeri acara.`;
+  const ogImage = `/api/og?slug=${encodeURIComponent(slug)}&type=event`;
+  const ogAlt = `Photobooth acara ${event.name}`;
+
   return {
     title: event.name,
-    description:
-      event.welcome ??
-      `Photobooth ${event.name}. Pilih tema, berpose, dan simpan photostrip ke galeri acara.`,
+    description,
+    openGraph: {
+      title: event.name,
+      description,
+      type: "website",
+      siteName: "KiraKira Photobooth",
+      images: [{ url: ogImage, width: 1200, height: 630, alt: ogAlt }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: event.name,
+      description,
+      images: [ogImage],
+    },
   };
 }
 

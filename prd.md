@@ -5,7 +5,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.4 |
+| Versi dokumen | 1.5 |
 | Tanggal | 30 November 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
@@ -21,6 +21,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.2 | 30 November 2026 | Implementasi GAL-01: galeri live dengan polling 12 detik, badge foto baru, dan endpoint `GET /api/photos`. |
 | 1.3 | 30 November 2026 | Implementasi GAL-02: mode slideshow layar acara dengan auto-rotate 5 detik, QR overlay, kontrol, dan Wake Lock. |
 | 1.4 | 30 November 2026 | Implementasi GAL-04/GAL-05: thumbnail WebP saat upload, grid memakai thumbnail, dan pagination cursor 24 foto per halaman. |
+| 1.5 | 30 November 2026 | Implementasi GAL-06/GAL-07: OG image dinamis untuk acara/galeri/foto dan halaman permalink per photostrip. |
 
 ---
 
@@ -143,6 +144,8 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Galeri live | Polling 12 detik, badge “N foto baru”, lightbox stabil saat daftar bertambah | `/e/[slug]/gallery`, `GET /api/photos` |
 | Slideshow acara | Fullscreen, auto-rotate 5 detik, QR overlay, kontrol pause/prev/next, Wake Lock | `/e/[slug]/gallery?mode=slideshow` |
 | Thumbnail & pagination | Thumbnail WebP 480 px saat upload; grid 24 foto per halaman dengan cursor | `app/api/photos/route.ts`, `lib/events.ts` |
+| OG image | Preview 1200×630 untuk acara, galeri, dan foto | `GET /api/og` |
+| Permalink foto | Halaman publik per photostrip dengan unduh & galeri | `/e/[slug]/p/[photoId]` |
 | Backend | Supabase Postgres + Storage, service-role server-only | `app/api/photos/route.ts`, `lib/supabase/server.ts` |
 | PWA | Web app manifest (belum ada service worker) | `app/manifest.ts` |
 
@@ -151,7 +154,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Prioritas | Inisiatif | Outcome |
 | --- | --- | --- |
 | P0 | Hardening produksi | Rate limit, moderasi, HEIC, signed upload, monitoring, test (thumbnail & pagination sudah live) |
-| P1 | OG image & permalink | Preview WhatsApp menarik; halaman publik per foto (live gallery + slideshow sudah live) |
+| P1 | Privasi galeri | Private bucket + signed URL; opsi PIN (OG & permalink sudah live) |
 | P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk, PWA |
 | P3 | Skala bisnis | Akun host, dashboard multi-acara, setting/privasi, guestbook, delivery, custom theme, multi-bahasa |
 | P4 | Eksperimen | Background removal, GIF/boomerang, AI caption, integrasi cetak |
@@ -222,7 +225,7 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 | FR-01.2 | Showcase 8 tema; klik tema membuka `/booth?theme=<id>` | P0 | Live |
 | FR-01.3 | Section "Cara kerja" dan "Untuk acara" menjelaskan alur | P1 | Live |
 | FR-01.4 | CTA host menuju `/host` | P0 | Live |
-| FR-01.5 | Metadata SEO, Open Graph, dan manifest | P1 | Live (OG image dinamis belum) |
+| FR-01.5 | Metadata SEO, Open Graph, dan manifest | P1 | Live |
 | FR-01.6 | Atribusi Twemoji dan Unsplash di footer | P0 | Live |
 
 **Acceptance criteria**
@@ -407,7 +410,8 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 | FR-10.8 | Thumbnail untuk grid | P0 | Live |
 | FR-10.9 | Pagination/infinite scroll | P1 | Live (tombol muat lebih banyak) |
 | FR-10.10 | Mode slideshow layar acara | P1 | Live |
-| FR-10.11 | OG image dinamis untuk link acara/galeri | P1 | **Belum** |
+| FR-10.11 | OG image dinamis untuk link acara/galeri/foto | P1 | Live |
+| FR-10.12 | Halaman permalink per foto | P1 | Live |
 
 **Acceptance criteria**
 
@@ -419,6 +423,8 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 - Mode `?mode=slideshow` menampilkan layar penuh, auto-rotate 5 detik, QR booth, kontrol pause/prev/next, dan keluar kembali ke galeri.
 - Grid memakai thumbnail; lightbox memakai file penuh.
 - “Muat lebih banyak” mengambil foto lama dengan cursor `(created_at, id)` tanpa duplikasi atau foto terlewat.
+- Link acara/galeri/foto memiliki OG image 1200×630.
+- Lightbox menyediakan tautan ke halaman permalink foto.
 
 Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 
@@ -434,6 +440,7 @@ Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 | FR-11.6 | Endpoint hapus/moderasi foto | P0 | **Belum** |
 | FR-11.7 | Signed upload URL untuk file besar | P1 | **Belum** |
 | FR-11.8 | `GET /api/photos` untuk polling galeri live + pagination cursor | P1 | Live |
+| FR-11.9 | `GET /api/og` untuk OG image acara/galeri/foto | P1 | Live |
 
 **Acceptance criteria**
 
@@ -520,7 +527,8 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 
 - Metadata per halaman acara/galeri.
 - `metadataBase` memakai `NEXT_PUBLIC_SITE_URL`.
-- **Target:** OG image dinamis, canonical URL, sitemap.
+- OG image dinamis untuk acara, galeri, dan foto sudah live.
+- **Target:** canonical URL dan sitemap.
 
 ### NFR-08 — Observability
 
@@ -719,16 +727,38 @@ Endpoint polling galeri live dan pagination. Hanya mengembalikan metadata foto, 
 - Error: 400 slug/cursor tidak valid, 404 acara tidak ditemukan, 503 Supabase belum dikonfigurasi.
 - Client polling tiap 12 detik dan berhenti saat tab tidak aktif.
 
-### 11.8 Server-side modules
+### 11.8 API — `GET /api/og`
+
+Menghasilkan OG image 1200×630 untuk preview WhatsApp/sosial.
+
+**Query**
+
+| Parameter | Wajib | Keterangan |
+| --- | --- | --- |
+| `slug` | Disarankan | Slug acara; tanpa slug memakai fallback generik |
+| `type` | Tidak | `event`, `gallery`, atau `photo` (default `event`) |
+| `photoId` | Jika `type=photo` | UUID foto untuk menampilkan thumbnail di OG |
+
+**Catatan**
+
+- Menggunakan `ImageResponse` dari `next/og`.
+- Event/gallery menampilkan nama acara, jumlah photostrip, tema, dan tanggal.
+- Foto menampilkan thumbnail photostrip di sisi kanan.
+- `Cache-Control: public, s-maxage=60, stale-while-revalidate=300`.
+- Tidak menampilkan data pribadi tamu.
+
+### 11.9 Server-side modules
 
 | Modul | Tanggung jawab |
 | --- | --- |
-| `lib/events.ts` | `getEventBySlug` (cached), `getGalleryPhotos` |
+| `lib/events.ts` | Query event, halaman galeri, foto tunggal, jumlah foto |
 | `lib/supabase/server.ts` | Service-role client, cek konfigurasi, public URL |
 | `app/api/events/route.ts` | Validasi + create event |
-| `app/api/photos/route.ts` | Validasi + upload Storage + insert DB + rollback |
+| `app/api/photos/route.ts` | Validasi + thumbnail + upload Storage + insert DB + rollback |
+| `app/api/og/route.tsx` | OG image acara/galeri/foto via `ImageResponse` |
 | `app/e/[slug]/page.tsx` | Server component booth acara |
 | `app/e/[slug]/gallery/page.tsx` | Server component galeri |
+| `app/e/[slug]/p/[photoId]/page.tsx` | Server component permalink foto |
 
 ## 12. Analytics & metrik keberhasilan
 
@@ -791,13 +821,13 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 - Privacy policy dan terms.
 - **Definition of done:** semua P0 checklist rilis terpenuhi; tidak ada known issue kritis.
 
-### Fase 2 — Galeri live & slideshow (P1)
+### Fase 2 — Galeri live, slideshow & sharing (P1)
 
 **Tujuan:** galeri menjadi daya tarik utama acara.
 
 - Auto-refresh/realtime + indikator foto baru. (`GAL-01`) — **sudah live** (polling 12 detik + badge).
 - Mode slideshow fullscreen untuk layar acara + QR overlay. (`GAL-02`)
-- Photo permalink + OG image dinamis. (`GAL-06`, `GAL-07`)
+- Photo permalink + OG image dinamis. (`GAL-06`, `GAL-07`) — **sudah live**.
 - Event recap/montage di akhir acara. (`EVT-03`, versi awal)
 - Generate tipe Supabase dan private bucket + signed URL. (`TEC-05`, `TEC-07`)
 - **Definition of done:** foto baru muncul ≤ 15 detik; slideshow berjalan stabil 8 jam.
@@ -911,7 +941,7 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - LCP galeri mobile membaik menuju ≤ 2.5 detik.
 
 **GAL-06 — OG image dinamis**
-`P1` · `Fase 2` · `S`
+`P1` · `Fase 2` · `S` · **Live**
 
 - **Spesifikasi:** Buat OG image 1200×630 untuk link acara dan galeri memakai `next/og` (`ImageResponse`). Tampilkan nama acara, tema, jumlah foto, dan wordmark KiraKira.
 - **Catatan teknis:** Implementasi sebagai `opengraph-image.tsx` per route. Ambil data event + jumlah foto dengan cache. Jangan tampilkan foto tamu atau data pribadi. Jika bucket privat, OG image harus dirender dari data teks/tema, bukan URL publik.
@@ -922,7 +952,7 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Tidak ada PII atau foto tamu di OG image.
 
 **GAL-07 — Photo permalink**
-`P1` · `Fase 2` · `M`
+`P1` · `Fase 2` · `M` · **Live**
 
 - **Spesifikasi:** Setiap foto punya halaman publik `/e/[slug]/p/[photoId]` (atau `/p/[photoId]`) dengan gambar, tema, tanggal, tombol unduh, dan tombol laporkan. Link ini bisa dibagikan langsung.
 - **Catatan teknis:** Metadata OG per foto memakai thumbnail. Akses harus mengikuti aturan privasi acara. Foto yang dihapus → 404.
@@ -1268,7 +1298,8 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 - [ ] Live gallery + badge foto baru berjalan ≤ 15 detik.
 - [x] Mode slideshow tersedia (`?mode=slideshow`) dengan auto-rotate, QR, kontrol, dan Wake Lock.
 - [ ] Soak test slideshow 8 jam dan verifikasi QR di perangkat layar acara.
-- [ ] OG image acara/galeri tampil benar di preview WhatsApp.
+- [x] OG image dinamis dan halaman permalink foto tersedia.
+- [ ] Verifikasi preview WhatsApp/Facebook memakai URL production.
 - [ ] Keputusan private bucket + signed URL dicatat dan diuji.
 - [ ] Audit fokus keyboard/lightbox (focus trap).
 - [ ] Uji perangkat: iPhone Safari, Android Chrome, desktop Chrome/Safari.
@@ -1315,8 +1346,11 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 | `/host` | Static | Form acara |
 | `/e/[slug]` | Dynamic | Booth acara |
 | `/e/[slug]/gallery` | Dynamic | Galeri acara |
+| `/e/[slug]/gallery?mode=slideshow` | Dynamic | Slideshow layar acara |
+| `/e/[slug]/p/[photoId]` | Dynamic | Permalink foto |
 | `/api/events` | POST | Buat acara |
-| `/api/photos` | GET / POST | Polling galeri live / upload photostrip |
+| `/api/photos` | GET / POST | Polling/pagination galeri, upload photostrip |
+| `/api/og` | GET | OG image acara/galeri/foto |
 
 ### D. Environment variables
 
@@ -1336,8 +1370,10 @@ app/
   host/page.tsx               Form acara
   e/[slug]/page.tsx           Booth acara
   e/[slug]/gallery/page.tsx   Galeri
+  e/[slug]/p/[photoId]/page.tsx Permalink foto
   api/events/route.ts         Create event
   api/photos/route.ts         Upload + thumbnail + polling/pagination
+  api/og/route.tsx            OG image acara/galeri/foto
   layout.tsx                  Metadata, font, manifest
   globals.css                 Design system
 components/
@@ -1351,7 +1387,7 @@ components/
 lib/
   themes.ts                   Tema, filter, layout
   render-strip.ts             Canvas renderer
-  events.ts                   Query event & galeri
+  events.ts                   Query event, galeri, foto, jumlah foto
   supabase/server.ts          Service-role client
   share.ts                    Web Share + fallback
   sfx.ts                      Suara WebAudio

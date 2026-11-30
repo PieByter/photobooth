@@ -41,6 +41,39 @@ function toGalleryPhoto(photo: PhotoRecord): GalleryPhoto {
   };
 }
 
+export async function getGalleryPhotoCount(eventId: string): Promise<number> {
+  const client = getServiceClient();
+  if (!client) return 0;
+  const { count, error } = await client
+    .from("photos")
+    .select("*", { count: "exact", head: true })
+    .eq("event_id", eventId);
+  if (error) {
+    console.error("getGalleryPhotoCount", error.message);
+    return 0;
+  }
+  return count ?? 0;
+}
+
+export async function getGalleryPhoto(
+  eventId: string,
+  photoId: string,
+): Promise<GalleryPhoto | null> {
+  const client = getServiceClient();
+  if (!client) return null;
+  const { data, error } = await client
+    .from("photos")
+    .select("*")
+    .eq("event_id", eventId)
+    .eq("id", photoId)
+    .maybeSingle();
+  if (error) {
+    console.error("getGalleryPhoto", error.message);
+    return null;
+  }
+  return data ? toGalleryPhoto(data as PhotoRecord) : null;
+}
+
 export async function getGalleryPhotos(
   eventId: string,
   limit = 80,

@@ -20,6 +20,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Galeri live** — foto baru dicek tiap 12 detik dan muncul sebagai badge “N foto baru” tanpa reload; lightbox tetap stabil saat daftar bertambah.
 - **Mode slideshow acara** — `/e/<slug>/gallery?mode=slideshow`: fullscreen, auto-rotate 5 detik, QR “Ambil foto di sini”, kontrol pause/prev/next, dan Wake Lock.
 - **Thumbnail & pagination** — upload membuat thumbnail WebP ±480 px; grid memuat 24 foto per halaman dengan cursor, jadi acara besar tetap ringan.
+- **OG image & permalink foto** — link acara/galeri punya preview WhatsApp yang menarik; setiap photostrip punya halaman publik `/e/<slug>/p/<photoId>`.
 - **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
 - **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
 
@@ -98,6 +99,7 @@ Upload foto juga tetap tersedia saat kamera aktif lewat ikon gambar di pojok kan
 4. Tamu foto → **Simpan ke galeri**.
 5. Galeri: `/e/<slug>/gallery`.
 6. Untuk layar acara, buka **Layar acara** atau `/e/<slug>/gallery?mode=slideshow`.
+7. Klik ikon tautan di lightbox untuk membuka halaman foto yang bisa dibagikan.
 
 Tema acara bisa dikunci untuk keseragaman, atau dibiarkan agar tamu bebas memilih 8 tema.
 
@@ -110,8 +112,10 @@ app/
   host/page.tsx             # host studio
   e/[slug]/page.tsx         # booth acara
   e/[slug]/gallery/page.tsx # galeri acara
+  e/[slug]/p/[photoId]/page.tsx # permalink foto
   api/events/route.ts       # buat acara (passcode)
   api/photos/route.ts       # upload + thumbnail + polling/pagination galeri
+  api/og/route.tsx          # OG image acara/galeri/foto
   globals.css               # liquid glass design system
 components/
   Ambient.tsx               # background + partikel per tema

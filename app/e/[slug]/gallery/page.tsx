@@ -36,9 +36,28 @@ export async function generateMetadata({
   const { slug } = await params;
   const event = await getEventBySlug(slug);
   if (!event) return { title: "Galeri tidak ditemukan" };
+
+  const title = `Galeri ${event.name}`;
+  const description = `Kumpulan photostrip dari acara ${event.name} di KiraKira Photobooth.`;
+  const ogImage = `/api/og?slug=${encodeURIComponent(slug)}&type=gallery`;
+  const ogAlt = `Galeri photostrip ${event.name}`;
+
   return {
-    title: `Galeri ${event.name}`,
-    description: `Kumpulan photostrip dari acara ${event.name} di KiraKira Photobooth.`,
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      type: "website",
+      siteName: "KiraKira Photobooth",
+      images: [{ url: ogImage, width: 1200, height: 630, alt: ogAlt }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [ogImage],
+    },
   };
 }
 

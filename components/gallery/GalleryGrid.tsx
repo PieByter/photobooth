@@ -8,8 +8,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  ExternalLink,
   Images,
+  Link2,
   Loader2,
   Sparkles,
   X,
@@ -272,14 +272,15 @@ export function GalleryGrid({
                 <Download />
                 Buka file
               </a>
-              <a
-                href={active.url}
+              <Link
+                href={`/e/${eventSlug}/p/${active.id}`}
                 target="_blank"
                 rel="noreferrer"
-                aria-label="Buka foto di tab baru"
+                aria-label="Buka halaman foto"
+                title="Halaman foto"
               >
-                <ExternalLink />
-              </a>
+                <Link2 />
+              </Link>
             </div>
           </div>
         </div>
