@@ -5,8 +5,8 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.7 |
-| Tanggal | 30 November 2026 |
+| Versi dokumen | 1.9 |
+| Tanggal | 1 Desember 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
 | Basis kode | commit `d7141a1` |
@@ -24,6 +24,8 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.5 | 30 November 2026 | Implementasi GAL-06/GAL-07: OG image dinamis untuk acara/galeri/foto dan halaman permalink per photostrip. |
 | 1.6 | 30 November 2026 | Implementasi PWA: manifest installable, ikon PNG/maskable, service worker, offline shell, dan install prompt Android/iOS. |
 | 1.7 | 30 November 2026 | Implementasi GAL-03: moderasi host (sembunyikan/hapus), laporan tamu, halaman mode host, dan filter foto tersembunyi. |
+| 1.8 | 1 Desember 2026 | Perbaikan audit: private bucket + signed URL 5 menit, retry-safe hard delete, laporan/rate limit, validasi payload, pagination moderasi, sinkronisasi foto tersembunyi, dan batas upload 4 MB. |
+| 1.9 | 1 Desember 2026 | Menyelesaikan hardening: refresh signed URL, download route aman, rate limit SQL atomik, validasi media/payload, limit upload konsisten, dan prasyarat Node 22. |
 
 ---
 
@@ -157,7 +159,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 
 | Prioritas | Inisiatif | Outcome |
 | --- | --- | --- |
-| P0 | Hardening produksi | Rate limit, HEIC, signed upload, monitoring, test (moderasi, thumbnail & pagination sudah live) |
+| P0 | Hardening produksi | HEIC, Turnstile, monitoring, test/CI (rate limit dasar, private bucket, moderasi, thumbnail & pagination sudah live) |
 | P1 | Privasi galeri | Private bucket + signed URL; opsi PIN (OG & permalink sudah live) |
 | P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk (PWA installable sudah live) |
 | P3 | Skala bisnis | Akun host, dashboard multi-acara, setting/privasi, guestbook, delivery, custom theme, multi-bahasa |
@@ -440,22 +442,25 @@ Detail implementasi FR-10 ada di **GAL-01 s.d. GAL-07** (§13.5).
 | FR-11.1 | `POST /api/events` membuat acara | P0 | Live |
 | FR-11.2 | `POST /api/photos` mengunggah photostrip + menyimpan metadata | P0 | Live |
 | FR-11.3 | Upload ke Storage lalu insert DB; rollback file jika insert gagal | P0 | Live |
-| FR-11.4 | Validasi MIME, ukuran, slug, tema, layout | P0 | Live |
-| FR-11.5 | Rate limit & bot protection | P0 | **Belum** |
+| FR-11.4 | Validasi MIME, ukuran, slug, tema, layout | P0 | Live (upload maks. 4 MB) |
+| FR-11.5 | Rate limit berbasis IP-HMAC | P0 | Live |
+| FR-11.5b | Turnstile/WAF bot protection | P1 | **Belum** |
 | FR-11.6 | Endpoint hapus/moderasi foto | P0 | Live |
 | FR-11.10 | Endpoint laporan foto | P1 | Live |
 | FR-11.7 | Signed upload URL untuk file besar | P1 | **Belum** |
 | FR-11.8 | `GET /api/photos` untuk polling galeri live + pagination cursor | P1 | Live |
 | FR-11.9 | `GET /api/og` untuk OG image acara/galeri/foto | P1 | Live |
+| FR-11.11 | Download foto melalui signed URL terbaru | P1 | Live |
 
 **Acceptance criteria**
 
 - Semua route berjalan di Node runtime dan `force-dynamic`.
 - Service role key tidak pernah dikirim ke client.
-- File > 8 MB → HTTP 413.
+- File > 4 MB → HTTP 413.
 - MIME selain JPEG/PNG/WebP → HTTP 415.
 - Event tidak ditemukan saat upload → HTTP 404.
 - Galeri di-revalidate setelah upload sukses.
+- API publik melimit pembuatan acara, upload, laporan, dan permintaan tanda tangan URL.
 
 Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 
@@ -493,7 +498,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 | Layout | Harus salah satu `LAYOUT_IDS` | `lib/themes.ts` |
 | Passcode | Sama persis dengan `HOST_PASSCODE`; dev fallback `kirakii` | `app/api/events/route.ts` |
 | Slug | `slugify(name)` + `-` + 4 karakter acak; retry maks. 4× | `app/api/events/route.ts` |
-| Upload maks. | 8 MB | `app/api/photos/route.ts` |
+| Upload maks. | 4 MB | `app/api/photos/route.ts` |
 | MIME upload | `image/jpeg`, `image/png`, `image/webp` | `app/api/photos/route.ts` |
 | Path storage | `<event_id>/<uuid>.<ext>` | `app/api/photos/route.ts` |
 | Galeri | 80 foto terbaru, urut `created_at desc` | `lib/events.ts` |
@@ -538,15 +543,16 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 - RLS aktif tanpa policy publik; akses hanya lewat service role.
 - Validasi input di API; ukuran dan MIME file dibatasi.
 - Moderasi memakai header `x-host-passcode` dan `timingSafeEqual`; tidak ada passcode di URL.
-- **Gaps:** belum ada rate limit, Turnstile, CSP/security headers, atau auth host.
+- Rate limit DB atomik berbasis IP-HMAC; IP mentah tidak disimpan.
+- **Gaps:** Turnstile, CSP/security headers, dan auth host masih belum ada.
 - `HOST_PASSCODE` adalah passcode global, bukan sistem autentikasi.
 
 ### NFR-05 — Privasi
 
 - Foto hanya dikirim ke server jika tamu menekan **Simpan ke galeri**.
 - Upload anonim; tidak ada nama/email tamu.
-- Bucket `photobooth` public-read; path UUID tidak mudah ditebak tetapi bukan jaminan privasi.
-- **Target:** opsi galeri privat/PIN, signed URL, dan kebijakan retensi/penghapusan.
+- Bucket `photobooth` private; photo/thumbnail URL signed berlaku 5 menit dan diperbarui setiap 2 menit saat halaman aktif. URL yang sudah diterbitkan dapat bertahan sampai TTL habis.
+- **Target:** opsi PIN galeri dan kebijakan retensi/penghapusan.
 
 ### NFR-06 — Reliabilitas
 
@@ -577,7 +583,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 ### NFR-10 — Biaya & skalabilitas
 
 - Supabase Storage menampung file photostrip; belum ada cleanup.
-- Vercel serverless body limit ±4.5 MB; route menerima 8 MB.
+- Vercel serverless body limit ±4.5 MB; route membatasi multipart upload ke 4 MB untuk memberi ruang bagi overhead.
 - **Target:** lifecycle policy, kuota per acara, cleanup acara kedaluwarsa.
 
 ### NFR-11 — Lokalisasi
@@ -640,16 +646,29 @@ Index: `photos_event_idx (event_id, created_at desc)` dan partial index `photos_
 | `id` | uuid | PK, default `gen_random_uuid()` | ID laporan |
 | `photo_id` | uuid | FK `photos(id)` on delete cascade | Foto yang dilaporkan |
 | `reason` | text | not null, default `user_report` | Alasan/label laporan |
+| `reporter_hash` | text | nullable | HMAC IP, tidak menyimpan alamat IP mentah |
+| `report_day` | date | nullable | Deduplikasi satu laporan per foto per hash per hari |
 | `created_at` | timestamptz | not null, default `now()` | Waktu laporan |
 
-Index: `photo_reports_photo_idx (photo_id, created_at desc)`. RLS aktif tanpa policy publik.
+Index: `photo_reports_photo_idx (photo_id, created_at desc)` dan unique partial index `(photo_id, reporter_hash, report_day)`. RLS aktif tanpa policy publik.
+
+### 11.3c Tabel `api_rate_limits`
+
+| Kolom | Tipe | Constraint | Keterangan |
+| --- | --- | --- | --- |
+| `rate_key` | text | PK | Scope endpoint + HMAC client |
+| `window_started_at` | timestamptz | not null | Awal fixed window |
+| `request_count` | integer | not null | Counter atomik |
+
+RLS aktif tanpa policy. Function `consume_api_rate_limit` hanya dapat dipanggil `service_role`.
 
 ### 11.4 Storage
 
-- Bucket: `photobooth`, public-read.
-- Batas file: 8 MB.
+- Bucket: `photobooth`, **private**.
+- Link media: signed URL 5 menit; diperbarui setiap 2 menit selama galeri/slideshow/moderasi aktif.
+- Batas file pada route upload: 4 MB; batas bucket: 4 MB.
 - MIME: `image/jpeg`, `image/png`, `image/webp`.
-- Cache control: 1 tahun.
+- Cache control: 5 menit (selaras dengan expiry signed URL).
 - Nama file UUID; tidak ada nama asli pengguna.
 - Thumbnail disimpan di `<event_id>/thumbs/<uuid>.webp` (lebar 480 px, WebP kualitas 78). Foto lama tanpa thumbnail tetap memakai file penuh.
 
@@ -713,8 +732,8 @@ Index: `photo_reports_photo_idx (photo_id, created_at desc)`. RLS aktif tanpa po
 {
   "photo": {
     "id": "uuid",
-    "url": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/<uuid>.jpg",
-    "thumbUrl": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/thumbs/<uuid>.webp"
+      "url": "https://<project>.supabase.co/storage/v1/object/sign/photobooth/<event_id>/<uuid>.jpg?token=<TEMP_TOKEN>",
+      "thumbUrl": "https://<project>.supabase.co/storage/v1/object/sign/photobooth/<event_id>/thumbs/<uuid>.webp?token=<TEMP_TOKEN>"
   }
 }
 ```
@@ -725,9 +744,10 @@ Index: `photo_reports_photo_idx (photo_id, created_at desc)`. RLS aktif tanpa po
 | --- | --- |
 | 400 | FormData invalid, file tidak ada, eventSlug kosong, tema/layout invalid |
 | 404 | Acara tidak ditemukan |
-| 413 | File > 8 MB |
+| 413 | File > 4 MB |
 | 415 | MIME tidak didukung |
 | 503 | Supabase belum dikonfigurasi |
+| 429 | Rate limit upload tercapai |
 | 500 | Upload Storage atau insert DB gagal |
 
 ### 11.7 API — `GET /api/photos`
@@ -743,6 +763,8 @@ Endpoint polling galeri live dan pagination. Hanya mengembalikan metadata foto, 
 | `before` | Tidak | Cursor ISO timestamp foto tertua yang sudah dimuat (pagination) |
 | `beforeId` | Jika `before` | UUID foto pada timestamp tersebut |
 | `limit` | Tidak | 1–60, default 24 |
+| `refresh` | Tidak | `1` untuk membuat ulang signed URL bagi ID foto |
+| `photoIds` | Jika `refresh=1` | Maksimal 80 UUID dipisahkan koma |
 
 **Response 200**
 
@@ -751,8 +773,8 @@ Endpoint polling galeri live dan pagination. Hanya mengembalikan metadata foto, 
   "photos": [
     {
       "id": "uuid",
-      "url": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/<uuid>.jpg",
-      "thumb_url": "https://<project>.supabase.co/storage/v1/object/public/photobooth/<event_id>/thumbs/<uuid>.webp",
+      "url": "https://<project>.supabase.co/storage/v1/object/sign/photobooth/<event_id>/<uuid>.jpg?token=<TEMP_TOKEN>",
+      "thumb_url": "https://<project>.supabase.co/storage/v1/object/sign/photobooth/<event_id>/thumbs/<uuid>.webp?token=<TEMP_TOKEN>",
       "theme": "aurora",
       "layout": "strip",
       "created_at": "2026-11-30T04:05:00.000Z"
@@ -764,9 +786,11 @@ Endpoint polling galeri live dan pagination. Hanya mengembalikan metadata foto, 
 
 **Catatan**
 
-- Tanpa `after`/`before`: mengembalikan foto terbaru (desc) — dipakai saat galeri awal kosong.
+- Tanpa `after`/`before`/`refresh`: mengembalikan foto terbaru (desc) — dipakai saat galeri awal kosong.
 - Dengan `after`: mengembalikan batch naik (asc) agar foto yang masuk bersamaan tidak terlewat; client memajukan cursor ke foto terbaru di batch.
 - Dengan `before` + `beforeId`: mengembalikan foto yang lebih lama dengan cursor `(created_at, id)` dan `hasMore`.
+- Dengan `refresh=1`: menerbitkan signed URL baru untuk media yang masih visible; mode host memerlukan passcode dan juga dapat refresh foto tersembunyi.
+- Semua URL media adalah signed URL private dengan TTL 5 menit.
 - `after` dan `before` tidak boleh dikirim bersamaan.
 - `Cache-Control: no-store`.
 - Error: 400 slug/cursor tidak valid, 404 acara tidak ditemukan, 503 Supabase belum dikonfigurasi.
@@ -798,9 +822,10 @@ Menghasilkan OG image 1200×630 untuk preview WhatsApp/sosial.
 | --- | --- |
 | `lib/events.ts` | Query event, halaman galeri, foto tunggal, jumlah foto, moderasi, report count |
 | `lib/host-auth.ts` | Validasi `x-host-passcode` secara timing-safe |
-| `lib/supabase/server.ts` | Service-role client, cek konfigurasi, public URL |
+| `lib/supabase/server.ts` | Service-role client, signed URL private, cek konfigurasi |
 | `app/api/events/route.ts` | Validasi + create event |
 | `app/api/photos/route.ts` | Upload/thumbnail/polling/pagination + PATCH/DELETE moderasi |
+| `app/api/photos/download/route.ts` | Validasi visibility + redirect ke signed attachment URL baru |
 | `app/api/photos/report/route.ts` | Laporan foto dari tamu |
 | `app/api/og/route.tsx` | OG image acara/galeri/foto via `ImageResponse` |
 | `app/e/[slug]/page.tsx` | Server component booth acara |
@@ -895,7 +920,7 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 
 **Tujuan:** aman dan stabil untuk dipakai acara nyata.
 
-- Rate limit + Turnstile pada create event dan upload. (`TEC-03`)
+- Turnstile pada create event dan upload; rate limit IP-HMAC sudah live. (`TEC-03`)
 - Moderasi: hapus/sembunyikan foto + hapus file Storage + laporan tamu. (`GAL-03`) — **sudah live**.
 - Thumbnail galeri (480 px) dan pagination cursor. (`GAL-04`, `GAL-05`) — **sudah live**.
 - Dukungan HEIC iPhone atau panduan konversi yang jelas. (`TEC-01`)
@@ -914,7 +939,8 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 - Mode slideshow fullscreen untuk layar acara + QR overlay. (`GAL-02`)
 - Photo permalink + OG image dinamis. (`GAL-06`, `GAL-07`) — **sudah live**.
 - Event recap/montage di akhir acara. (`EVT-03`, versi awal)
-- Generate tipe Supabase dan private bucket + signed URL. (`TEC-05`, `TEC-07`)
+- Generate tipe Supabase. (`TEC-05`)
+- Private bucket + signed URL. (`TEC-07`) — **sudah live**.
 - **Definition of done:** foto baru muncul ≤ 15 detik; slideshow berjalan stabil 8 jam.
 
 ### Fase 3 — Personalisasi booth (P2)
@@ -1249,28 +1275,30 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Tidak menambah beban server jika konversi client-side.
 
 **TEC-02 — Signed upload / direct-to-Storage**
-`P0` · `Fase 1` · `M`
+`P1` · `Fase 2` · `M`
 
-- **Spesifikasi:** Upload file besar langsung ke Supabase Storage memakai signed upload URL, lalu kirim metadata ke API. Menghilangkan mismatch 8 MB route vs ±4.5 MB body limit Vercel.
-- **Catatan teknis:** Server membuat signed upload URL setelah validasi event; client upload; server memverifikasi path/objek lalu insert DB. Batas 8 MB, MIME allowlist, path UUID, cleanup orphan. Fallback ke route lama untuk browser yang tidak mendukung.
+- **Spesifikasi:** Jika perlu mendukung foto lebih dari 4 MB, upload langsung ke Supabase Storage memakai signed upload URL, lalu kirim metadata ke API.
+- **Catatan teknis:** Upload lewat route saat ini dibatasi 4 MB agar aman di bawah body limit Vercel ±4.5 MB. Direct upload menghilangkan proxy body limit; server tetap memvalidasi event, MIME, path UUID, dan ownership.
 - **Acceptance criteria:**
-  - File hingga 8 MB berhasil diunggah tanpa 413.
+  - File lebih besar dari 4 MB dapat diunggah tanpa 413.
   - Hanya path yang diizinkan yang bisa dipakai.
   - Metadata dan file selalu konsisten; gagal insert → file dibersihkan.
   - Ada progress/error state di UI.
   - Tidak ada service role key di client.
 
 **TEC-03 — Rate limit + Turnstile**
-`P0` · `Fase 1` · `M`
+`P0` · `Fase 1` · `M` · **Partial** (DB rate limit live; Turnstile belum)
 
-- **Spesifikasi:** Batasi create event dan upload per IP/per acara; tambahkan Cloudflare Turnstile pada form host dan upload anonim.
-- **Catatan teknis:** Gunakan Upstash Ratelimit/Vercel KV dengan sliding window. Verifikasi Turnstile di server; jangan blokir pengguna sah di balik NAT secara berlebihan—kombinasikan IP + event + session. Kembalikan 429 dengan pesan yang jelas. Development allowlist.
+- **Spesifikasi:** Rate limit atomik di DB untuk create event (10/jam/IP), upload (240/jam/IP/acara), laporan (10/jam/IP/acara), URL refresh (300/menit/IP/acara), download (120/jam/IP/acara), dan host moderation. Turnstile masih planned.
+- **Catatan teknis:** `api_rate_limits` + RPC `consume_api_rate_limit`; client identity disimpan sebagai HMAC IP, bukan alamat mentah. SQL migration wajib dijalankan. Kembalikan 429 dengan pesan jelas. Turnstile butuh secret/site key production.
 - **Acceptance criteria:**
   - Limit berlaku di API (bukan hanya UI).
   - Request berlebih mendapat 429/403 yang jelas.
-  - Turnstile diverifikasi server-side.
+  - [x] Rate limit bekerja atomik lintas instance serverless.
+  - [x] Laporan duplikat dari IP yang sama dibatasi satu foto per hari.
+  - [ ] Turnstile diverifikasi server-side.
   - Pengguna normal tidak terganggu.
-  - Ada log untuk investigasi penyalahgunaan.
+  - [x] IP mentah tidak disimpan di database.
 
 **TEC-04 — Test otomatis, lint & CI**
 `P0` · `Fase 1` · `M`
@@ -1308,32 +1336,32 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Ada alert untuk error rate/lonjakan 5xx.
 
 **TEC-07 — Private bucket + signed URL**
-`P1` · `Fase 2` · `L`
+`P1` · `Fase 2` · `L` · **Live**
 
-- **Spesifikasi:** Ubah bucket `photobooth` menjadi private; galeri memakai signed URL berumur pendek. Opsional: PIN galeri untuk acara privat.
-- **Catatan teknis:** Server membuat signed URL saat render galeri; jangan simpan URL permanen di DB. Thumbnail juga private. OG image dan halaman publik harus memakai endpoint yang diotorisasi. Sediakan migrasi bertahap dan fallback untuk link lama.
+- **Spesifikasi:** Bucket `photobooth` private; semua halaman media memakai signed URL 5 menit. Opsi PIN galeri tetap planned.
+- **Catatan teknis:** Signed URL dibuat server-side saat render/poll/refresh; URL tidak disimpan di DB. Client memperbarui URL tiap 2 menit selama galeri, slideshow, dan moderasi aktif. Endpoint unduh menerbitkan signed URL attachment baru.
 - **Acceptance criteria:**
-  - URL publik langsung ke file mengembalikan 403.
-  - Signed URL kedaluwarsa sesuai TTL.
-  - Galeri, lightbox, download, dan OG tetap berfungsi.
-  - Foto acara privat tidak bisa diakses tanpa izin.
-  - Tidak ada service role key di client.
+  - [x] Bucket diset private; aplikasi tidak membangun URL `/object/public/`.
+  - [x] Signed URL memiliki TTL.
+  - [x] Galeri, lightbox, download, dan OG memakai URL baru.
+  - [ ] Uji akses 403 ke public URL dan expiry pada Supabase production.
+  - [x] Tidak ada service role key di client.
 
 ## 14. Risiko & mitigasi
 
 | Risiko | Dampak | Kemungkinan | Mitigasi |
 | --- | --- | --- | --- |
-| Upload anonim disalahgunakan (spam/konten tidak pantas) | Tinggi | Sedang | Rate limit, Turnstile, moderasi, laporan tamu, batas per sesi |
-| Bucket publik membocorkan foto | Tinggi | Rendah–Sedang | Signed URL/private bucket, PIN galeri, path UUID |
+| Upload anonim disalahgunakan (spam/konten tidak pantas) | Tinggi | Sedang | Rate limit IP-HMAC, moderasi, laporan; Turnstile/WAF masih disarankan |
+| Signed URL yang pernah diterbitkan masih aktif sementara setelah foto disembunyikan | Sedang | Sedang | TTL 5 menit, refresh visible IDs tiap 2 menit, private bucket |
 | HEIC dari iPhone gagal diproses | Sedang | Tinggi | Konversi client-side, pesan format, atau dukungan server |
-| Body limit Vercel vs 8 MB | Sedang | Sedang | Direct-to-Storage signed upload; turunkan batas route |
+| Body limit Vercel vs upload | Rendah | Rendah | Route/bucket dibatasi 4 MB; direct-to-Storage untuk file besar masih planned |
 | Kamera ditolak/tidak tersedia | Sedang | Tinggi | Upload fallback, pesan actionable, tes perangkat |
 | Canvas filter tidak didukung | Rendah | Sedang | Fallback tanpa filter; deteksi fitur |
 | Memori rendah saat render 4 foto | Sedang | Rendah | Batasi resolusi, lepas object URL, render bertahap |
 | Supabase down saat acara | Tinggi | Rendah | Retry, antrean offline, status yang jelas; booth tetap jalan |
 | Storage membengkak | Sedang | Tinggi | Cleanup event kedaluwarsa, kompresi, kuota |
 | Passcode global bocor | Tinggi | Sedang | Auth host, rotasi passcode, rate limit |
-| Foto yang sudah disembunyikan masih terlihat di sesi tamu yang sedang terbuka | Sedang | Sedang | Muat ulang galeri; moderasi tetap mencegah tampil di load berikutnya |
+| Foto tersembunyi/telah dihapus masih ada di klien terbuka | Rendah | Rendah | Gallery refresh signed URLs tiap 2 menit dan menghapus ID yang tak lagi visible |
 | Galeri penuh gambar besar | Sedang | Tinggi | Thumbnail, lazy loading, CDN/cache |
 | Copy misleading "diperbarui otomatis" | Rendah | Tinggi | Implementasi live update atau ubah copy |
 | Polling/Realtime membebani DB atau butuh RLS baru | Sedang | Sedang | Polling hemat, pause saat hidden, cursor, RLS select terbatas |
@@ -1373,13 +1401,15 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 
 ### Gate produksi berikutnya
 
-- [ ] Rate limit + bot protection aktif.
+- [x] Rate limit IP-HMAC untuk create event, upload, laporan, host writes, dan URL refresh.
+- [ ] Turnstile/WAF bot protection aktif dan dikonfigurasi untuk production.
 - [x] Moderasi foto tersedia untuk host, termasuk sembunyikan/hapus dan laporan tamu.
 - [ ] Uji moderasi end-to-end dengan Supabase dan passcode production.
 - [x] Pagination cursor dan thumbnail galeri (thumbnail 480 px, 24 foto per halaman).
 - [ ] Backfill thumbnail untuk foto lama dan soak test galeri besar.
 - [ ] HEIC iPhone atau panduan format yang jelas.
-- [ ] Signed upload/direct-to-Storage untuk file hingga 8 MB.
+- [x] Batas upload route diselaraskan ke 4 MB, di bawah body limit Vercel.
+- [ ] Signed upload/direct-to-Storage jika perlu dukung file di atas 4 MB.
 - [ ] Error monitoring + analytics funnel.
 - [ ] Test otomatis untuk render dan API.
 - [ ] CI berjalan di setiap PR (lint, typecheck, build, test).
@@ -1390,13 +1420,14 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 - [ ] Soak test slideshow 8 jam dan verifikasi QR di perangkat layar acara.
 - [x] OG image dinamis dan halaman permalink foto tersedia.
 - [ ] Verifikasi preview WhatsApp/Facebook memakai URL production.
-- [ ] Keputusan private bucket + signed URL dicatat dan diuji.
+- [x] Private bucket + signed URL TTL 5 menit diimplementasikan.
+- [ ] Uji akses 403 ke public URL dan expiry pada Supabase production.
 - [ ] Audit fokus keyboard/lightbox (focus trap).
 - [x] PWA installable: manifest, ikon, service worker, offline shell (diuji di production lokal).
 - [ ] Verifikasi install prompt dan tampilan standalone di Android Chrome + iPhone Safari fisik.
 - [ ] Antrean upload galeri saat offline.
 - [ ] Uji perangkat: iPhone Safari, Android Chrome, desktop Chrome/Safari.
-- [ ] Uji beban: 50 tamu upload bersamaan.
+- [ ] Uji beban: 50 tamu upload bersamaan dan verifikasi kuota IP per venue.
 - [x] Implementasi live update (badge “N foto baru”, polling 12 detik).
 
 ## 17. Lampiran
@@ -1444,6 +1475,7 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 | `/api/events` | POST | Buat acara |
 | `/api/photos` | GET / POST / PATCH / DELETE | Galeri, upload, moderasi |
 | `/api/photos/report` | POST | Laporan foto dari tamu |
+| `/api/photos/download` | GET | Redirect download attachment dengan signed URL |
 | `/api/og` | GET | OG image acara/galeri/foto |
 | `/manifest.webmanifest` | GET | Web app manifest |
 | `/sw.js` | GET | Service worker |

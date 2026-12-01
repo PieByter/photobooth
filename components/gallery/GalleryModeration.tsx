@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   useEffect,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
@@ -50,31 +51,46 @@ export function GalleryModeration({
   const [passcode, setPasscode] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [photos, setPhotos] = useState<ModerationPhoto[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [actionId, setActionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
 
-  async function loadPhotos(key: string) {
-    setLoading(true);
+  async function loadPhotos(key: string, append = false) {
+    if (append ? loadingMore : loading) return;
+    if (append) setLoadingMore(true);
+    else setLoading(true);
     setError(null);
     try {
+      const lastPhoto = photos[photos.length - 1];
       const params = new URLSearchParams({
         eventSlug,
         moderate: "1",
-        limit: "60",
+        limit: "24",
       });
+      if (append && lastPhoto) {
+        params.set("before", lastPhoto.created_at);
+        params.set("beforeId", lastPhoto.id);
+      }
       const response = await fetch(`/api/photos?${params.toString()}`, {
         headers: { "x-host-passcode": key },
         cache: "no-store",
       });
       const payload = (await response.json().catch(() => ({}))) as {
         photos?: ModerationPhoto[];
+        hasMore?: boolean;
         error?: string;
       };
       if (!response.ok) {
         throw new Error(payload.error ?? "Gagal membuka mode host.");
       }
-      setPhotos(payload.photos ?? []);
+      setPhotos((current) =>
+        append ? [...current, ...(payload.photos ?? [])] : (payload.photos ?? []),
+      );
+      setHasMore(Boolean(payload.hasMore));
       setPasscode(key);
       setUnlocked(true);
       try {
@@ -95,7 +111,42 @@ export function GalleryModeration({
         // Abaikan.
       }
     } finally {
-      setLoading(false);
+      if (append) setLoadingMore(false);
+      else setLoading(false);
+    }
+  }
+
+  async function refreshPhotoUrls(key: string) {
+    const ids = photosRef.current.map((photo) => photo.id);
+    if (ids.length === 0) return;
+
+    try {
+      const refreshed = new Map<string, ModerationPhoto>();
+      for (let offset = 0; offset < ids.length; offset += 80) {
+        const params = new URLSearchParams({
+          eventSlug,
+          moderate: "1",
+          refresh: "1",
+          photoIds: ids.slice(offset, offset + 80).join(","),
+        });
+        const response = await fetch(`/api/photos?${params.toString()}`, {
+          headers: { "x-host-passcode": key },
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const payload = (await response.json()) as {
+          photos?: ModerationPhoto[];
+        };
+        for (const photo of payload.photos ?? []) refreshed.set(photo.id, photo);
+      }
+      const currentIds = new Set(refreshed.keys());
+      setPhotos((current) =>
+        current
+          .filter((photo) => currentIds.has(photo.id))
+          .map((photo) => ({ ...photo, ...refreshed.get(photo.id)! })),
+      );
+    } catch {
+      // Link lama tetap berlaku sampai TTL habis; tombol muat ulang tersedia.
     }
   }
 
@@ -110,6 +161,23 @@ export function GalleryModeration({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventSlug]);
 
+  useEffect(() => {
+    if (!unlocked || !passcode) return;
+    const refreshIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        void refreshPhotoUrls(passcode);
+      }
+    };
+    const timer = setInterval(refreshIfVisible, 2 * 60_000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
+    // refreshPhotoUrls uses current `photos`; keep refresh lifecycle tied to auth.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unlocked, passcode, eventSlug]);
+
   function handleSubmit(formEvent: FormEvent<HTMLFormElement>) {
     formEvent.preventDefault();
     if (!passcode.trim() || loading) return;
@@ -120,6 +188,7 @@ export function GalleryModeration({
     setUnlocked(false);
     setPasscode("");
     setPhotos([]);
+    setHasMore(false);
     setError(null);
     try {
       sessionStorage.removeItem(storageKey);
@@ -192,8 +261,18 @@ export function GalleryModeration({
       });
       const payload = (await response.json().catch(() => ({}))) as {
         error?: string;
+        hidden?: boolean;
       };
       if (!response.ok) {
+        if (payload.hidden) {
+          setPhotos((current) =>
+            current.map((item) =>
+              item.id === photo.id
+                ? { ...item, hidden_at: new Date().toISOString() }
+                : item,
+            ),
+          );
+        }
         throw new Error(payload.error ?? "Gagal menghapus foto.");
       }
       setPhotos((current) => current.filter((item) => item.id !== photo.id));
@@ -310,7 +389,8 @@ export function GalleryModeration({
             <>
               <div className="moderation-toolbar">
                 <span className="moderation-toolbar__count">
-                  {photos.length} foto
+                  {photos.length}
+                  {hasMore ? "+" : ""} foto
                   {hiddenCount > 0 ? ` · ${hiddenCount} disembunyikan` : ""}
                 </span>
                 <div className="moderation-toolbar__actions">
@@ -318,7 +398,7 @@ export function GalleryModeration({
                     type="button"
                     className="btn btn--ghost btn--sm"
                     onClick={() => void loadPhotos(passcode)}
-                    disabled={loading || Boolean(actionId)}
+                    disabled={loading || loadingMore || Boolean(actionId)}
                   >
                     {loading ? (
                       <Loader2 className="spin" />
@@ -346,6 +426,7 @@ export function GalleryModeration({
               )}
 
               {photos.length > 0 ? (
+                <>
                 <div className="moderation-grid">
                   {photos.map((photo) => {
                     const photoTheme = themeById(photo.theme);
@@ -418,6 +499,24 @@ export function GalleryModeration({
                     );
                   })}
                 </div>
+                {hasMore && (
+                  <div className="gallery-more">
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      onClick={() => void loadPhotos(passcode, true)}
+                      disabled={loadingMore || Boolean(actionId)}
+                    >
+                      {loadingMore ? (
+                        <Loader2 className="spin" />
+                      ) : (
+                        <RefreshCw />
+                      )}
+                      {loadingMore ? "Memuat foto..." : "Muat lebih banyak"}
+                    </button>
+                  </div>
+                )}
+                </>
               ) : (
                 <div className="gallery-empty glass">
                   <span className="gallery-empty__icon">

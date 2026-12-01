@@ -40,7 +40,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 
 ## Menjalankan lokal
 
-Butuh **Node.js 20.9+** (disarankan 22/24).
+Butuh **Node.js 22+** (Supabase Storage SDK yang dipakai project mensyaratkan Node 22).
 
 ```bash
 npm install
@@ -57,7 +57,7 @@ Tanpa Supabase, semua fitur studio tetap bisa dicoba. Halaman `/host` akan menam
 ### Setup Supabase (untuk acara & galeri)
 
 1. Buat project di [supabase.com](https://supabase.com).
-2. Buka **SQL Editor**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu **Run**. File ini membuat tabel `events`, `photos`, `photo_reports`, index, RLS, bucket storage `photobooth`, kolom `thumb_path`, dan kolom `hidden_at` untuk moderasi. Untuk project yang sudah ada, jalankan ulang file ini agar `alter table ... add column if not exists` ikut diterapkan.
+2. Buka **SQL Editor**, tempel isi [`supabase/schema.sql`](supabase/schema.sql), lalu **Run**. File ini membuat tabel `events`, `photos`, `photo_reports`, tabel/routine rate limit, index, RLS, bucket private `photobooth`, kolom `thumb_path`, dan kolom `hidden_at` untuk moderasi. Untuk project yang sudah ada, jalankan ulang file ini agar seluruh migrasi `if not exists` dan fungsi rate limit ikut diterapkan.
 3. Buka **Project Settings → API**:
    - salin **Project URL** ke `NEXT_PUBLIC_SUPABASE_URL`
    - salin **service_role key** ke `SUPABASE_SERVICE_ROLE_KEY`
@@ -80,8 +80,8 @@ Tanpa Supabase, semua fitur studio tetap bisa dicoba. Halaman `/host` akan menam
 1. Push repo ke GitHub.
 2. Import project di Vercel.
 3. Tambahkan environment variables di atas (production & preview).
-4. Deploy. Kamera butuh HTTPS — Vercel sudah menyediakannya.
-5. Jalankan `supabase/schema.sql` di project Supabase yang dipakai production.
+4. Pastikan project memakai **Node.js 22** (dibatasi lewat `engines` di `package.json`) lalu deploy. Kamera butuh HTTPS — Vercel sudah menyediakannya.
+5. Jalankan `supabase/schema.sql` di project Supabase yang dipakai production sebelum menerima upload.
 
 ## Alur pemakaian
 
@@ -120,6 +120,7 @@ app/
   e/[slug]/p/[photoId]/page.tsx # permalink foto
   api/events/route.ts       # buat acara (passcode)
   api/photos/route.ts       # upload + thumbnail + polling/pagination + moderasi
+  api/photos/download/route.ts # unduh melalui signed URL terbaru
   api/photos/report/route.ts # laporan foto dari tamu
   api/og/route.tsx          # OG image acara/galeri/foto
   globals.css               # liquid glass design system
@@ -183,10 +184,11 @@ File utama: [`app/globals.css`](app/globals.css).
 ## Catatan keamanan & produksi
 
 - RLS aktif dan **tanpa policy** — tabel hanya diakses lewat service role di server.
-- Bucket `photobooth` public-read; path file memakai UUID sehingga tidak mudah ditebak. Untuk privasi lebih tinggi, ubah bucket jadi private dan ganti URL publik dengan signed URL.
-- Upload galeri bersifat anonim (tamu tidak login). Moderasi dan laporan sudah tersedia; untuk acara besar tetap tambahkan rate limit / Turnstile dan batas ukuran di level WAF.
+- Bucket `photobooth` private. Galeri memakai signed URL 5 menit dan memperbaruinya otomatis setiap 2 menit selama halaman aktif; permalink membuat URL media baru saat dibuka. Setelah migrasi, URL publik lama tidak berlaku lagi.
+- Upload galeri bersifat anonim (tamu tidak login). Rate limit berbasis IP-HMAC ada di database untuk pembuatan acara, upload, laporan, download, dan refresh URL. Batas upload adalah 240 per IP/acara/jam; laporan 10 per IP/acara/jam. Turnstile/WAF tetap disarankan untuk acara besar.
 - `HOST_PASSCODE` bukan sistem auth penuh. Mode moderasi memakai header `x-host-passcode` dan menyimpannya di `sessionStorage`; untuk multi-host, ganti dengan Supabase Auth + RLS per pemilik acara.
-- Body limit Vercel serverless sekitar 4.5 MB. Renderer menghasilkan JPEG ~0.5–2 MB. Route menolak file > 8 MB; kalau perlu file lebih besar, upload langsung ke Supabase Storage dengan signed upload URL.
+- Body limit Vercel serverless sekitar 4.5 MB. Route dan bucket membatasi upload ke 4 MB untuk memberi ruang bagi multipart overhead. Upload langsung dengan signed URL belum diterapkan.
+- Rate limit memakai tabel `api_rate_limits` dan RPC `consume_api_rate_limit`; jalankan `supabase/schema.sql` sebelum menggunakan route acara/foto.
 - Filter canvas memakai `CanvasRenderingContext2D.filter`; browser lama yang tidak mendukung akan menghasilkan foto tanpa filter (tetap bisa diunduh).
 
 ## Aset & lisensi

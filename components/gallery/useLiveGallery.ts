@@ -6,6 +6,8 @@ import type { GalleryPhoto } from "@/lib/types";
 
 const POLL_INTERVAL_MS = 12_000;
 const POLL_LIMIT = 60;
+const SIGNED_URL_REFRESH_MS = 2 * 60_000;
+const SIGNED_URL_REFRESH_BATCH = 80;
 
 /**
  * Polling foto baru untuk galeri. Foto yang lebih baru dikumpulkan di
@@ -20,7 +22,9 @@ export function useLiveGallery(
   const cursorRef = useRef<string | null>(initialPhotos[0]?.created_at ?? null);
   const knownIdsRef = useRef(new Set(initialPhotos.map((photo) => photo.id)));
   const photosRef = useRef(photos);
+  const pendingRef = useRef(pending);
   photosRef.current = photos;
+  pendingRef.current = pending;
 
   useEffect(() => {
     knownIdsRef.current = new Set(
@@ -33,6 +37,42 @@ export function useLiveGallery(
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | null = null;
     let inFlight = false;
+    let lastSignedUrlRefresh = Date.now();
+
+    async function refreshSignedUrls(signal: AbortSignal) {
+      const currentPhotos = [...photosRef.current, ...pendingRef.current];
+      if (currentPhotos.length === 0) return;
+      lastSignedUrlRefresh = Date.now();
+
+      const ids = [...new Set(currentPhotos.map((photo) => photo.id))];
+      const refreshed = new Map<string, GalleryPhoto>();
+      for (let offset = 0; offset < ids.length; offset += SIGNED_URL_REFRESH_BATCH) {
+        const batch = ids.slice(offset, offset + SIGNED_URL_REFRESH_BATCH);
+        const params = new URLSearchParams({
+          eventSlug,
+          refresh: "1",
+          photoIds: batch.join(","),
+        });
+        const response = await fetch(`/api/photos?${params.toString()}`, {
+          cache: "no-store",
+          signal,
+        });
+        if (!response.ok) return;
+        const payload = (await response.json()) as {
+          photos?: GalleryPhoto[];
+        };
+        for (const photo of payload.photos ?? []) refreshed.set(photo.id, photo);
+      }
+
+      if (stopped) return;
+      const visibleIds = new Set(refreshed.keys());
+      const update = (current: GalleryPhoto[]) =>
+        current
+          .filter((photo) => visibleIds.has(photo.id))
+          .map((photo) => ({ ...photo, ...refreshed.get(photo.id)! }));
+      setPhotos(update);
+      setPending(update);
+    }
 
     async function poll() {
       if (stopped || inFlight) return;
@@ -82,6 +122,10 @@ export function useLiveGallery(
                 ];
               });
             }
+          }
+
+          if (Date.now() - lastSignedUrlRefresh >= SIGNED_URL_REFRESH_MS) {
+            await refreshSignedUrls(controller.signal);
           }
         } catch {
           // Offline atau request dibatalkan. Coba lagi pada interval berikutnya.

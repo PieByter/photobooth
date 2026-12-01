@@ -6,7 +6,7 @@ import {
   type LayoutId,
   type ThemeId,
 } from "@/lib/themes";
-import { publicPhotoUrl, getServiceClient } from "@/lib/supabase/server";
+import { getServiceClient, signedPhotoUrls } from "@/lib/supabase/server";
 import type {
   EventRecord,
   GalleryPhoto,
@@ -31,16 +31,21 @@ export const getEventBySlug = cache(
   },
 );
 
-function toGalleryPhoto(photo: PhotoRecord): GalleryPhoto {
-  return {
+async function toGalleryPhotos(records: PhotoRecord[]): Promise<GalleryPhoto[]> {
+  const paths = records.flatMap((photo) =>
+    photo.thumb_path ? [photo.path, photo.thumb_path] : [photo.path],
+  );
+  const urls = await signedPhotoUrls(paths);
+
+  return records.map((photo) => ({
     id: photo.id,
-    url: publicPhotoUrl(photo.path),
-    thumb_url: photo.thumb_path ? publicPhotoUrl(photo.thumb_path) : null,
+    url: urls.get(photo.path) ?? "",
+    thumb_url: photo.thumb_path ? (urls.get(photo.thumb_path) ?? null) : null,
     hidden_at: photo.hidden_at ?? null,
     theme: (isThemeId(photo.theme) ? photo.theme : "aurora") as ThemeId,
     layout: (isLayoutId(photo.layout) ? photo.layout : "strip") as LayoutId,
     created_at: photo.created_at,
-  };
+  }));
 }
 
 export async function getGalleryPhotoCount(eventId: string): Promise<number> {
@@ -75,7 +80,55 @@ export async function getGalleryPhoto(
     console.error("getGalleryPhoto", error.message);
     return null;
   }
-  return data ? toGalleryPhoto(data as PhotoRecord) : null;
+  return data ? (await toGalleryPhotos([data as PhotoRecord]))[0] : null;
+}
+
+export async function getGalleryPhotosByIds(
+  eventId: string,
+  photoIds: string[],
+): Promise<GalleryPhoto[]> {
+  if (photoIds.length === 0) return [];
+  const client = getServiceClient();
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from("photos")
+    .select("*")
+    .eq("event_id", eventId)
+    .is("hidden_at", null)
+    .in("id", photoIds);
+  if (error) {
+    console.error("getGalleryPhotosByIds", error.message);
+    throw new Error("Gagal memperbarui link foto.");
+  }
+  return toGalleryPhotos((data ?? []) as PhotoRecord[]);
+}
+
+export async function getModerationPhotosByIds(
+  eventId: string,
+  photoIds: string[],
+): Promise<ModerationPhoto[]> {
+  if (photoIds.length === 0) return [];
+  const client = getServiceClient();
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from("photos")
+    .select("*")
+    .eq("event_id", eventId)
+    .in("id", photoIds);
+  if (error) {
+    console.error("getModerationPhotosByIds", error.message);
+    throw new Error("Gagal memperbarui link foto host.");
+  }
+
+  const photos = (data ?? []) as PhotoRecord[];
+  const reportCounts = await getPhotoReportCounts(photos.map((photo) => photo.id));
+  const signedPhotos = await toGalleryPhotos(photos);
+  return signedPhotos.map((photo) => ({
+    ...photo,
+    report_count: reportCounts.get(photo.id) ?? 0,
+  }));
 }
 
 export async function getPhotoRecord(
@@ -115,7 +168,7 @@ export async function getGalleryPhotos(
     console.error("getGalleryPhotos", error.message);
     return [];
   }
-  return ((data ?? []) as PhotoRecord[]).map(toGalleryPhoto);
+  return toGalleryPhotos((data ?? []) as PhotoRecord[]);
 }
 
 export async function getGalleryPhotoPage(
@@ -181,7 +234,7 @@ export async function getGalleryPhotosBefore(
   );
 
   return {
-    photos: merged.slice(0, limit).map(toGalleryPhoto),
+    photos: await toGalleryPhotos(merged.slice(0, limit)),
     hasMore: merged.length > limit,
   };
 }
@@ -217,7 +270,7 @@ export async function getGalleryPhotosSince(
     console.error("getGalleryPhotosSince", error.message);
     return [];
   }
-  return ((data ?? []) as PhotoRecord[]).map(toGalleryPhoto);
+  return toGalleryPhotos((data ?? []) as PhotoRecord[]);
 }
 
 export async function getPhotoReportCounts(
@@ -247,26 +300,82 @@ export async function getPhotoReportCounts(
 export async function getModerationPhotos(
   eventId: string,
   limit = 60,
-): Promise<ModerationPhoto[]> {
+  before?: string | null,
+  beforeId?: string | null,
+): Promise<{ photos: ModerationPhoto[]; hasMore: boolean }> {
   const client = getServiceClient();
-  if (!client) return [];
+  if (!client) return { photos: [], hasMore: false };
 
-  const { data, error } = await client
+  let query = client
     .from("photos")
     .select("*")
     .eq("event_id", eventId)
     .order("created_at", { ascending: false })
-    .order("id", { ascending: false })
-    .limit(limit);
-  if (error) {
-    console.error("getModerationPhotos", error.message);
-    return [];
+    .order("id", { ascending: false });
+
+  if (before && beforeId) {
+    const [olderResult, sameTimeResult] = await Promise.all([
+      client
+        .from("photos")
+        .select("*")
+        .eq("event_id", eventId)
+        .lt("created_at", before)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .limit(limit + 1),
+      client
+        .from("photos")
+        .select("*")
+        .eq("event_id", eventId)
+        .eq("created_at", before)
+        .lt("id", beforeId)
+        .order("id", { ascending: false })
+        .limit(limit + 1),
+    ]);
+
+    if (olderResult.error || sameTimeResult.error) {
+      console.error(
+        "getModerationPhotos",
+        olderResult.error?.message ?? sameTimeResult.error?.message,
+      );
+      return { photos: [], hasMore: false };
+    }
+
+    const merged = [
+      ...((olderResult.data ?? []) as PhotoRecord[]),
+      ...((sameTimeResult.data ?? []) as PhotoRecord[]),
+    ].sort(
+      (a, b) =>
+        b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+    );
+    const pageRows = merged.slice(0, limit);
+    const reportCounts = await getPhotoReportCounts(
+      pageRows.map((photo) => photo.id),
+    );
+    const photos = await toGalleryPhotos(pageRows);
+    return {
+      photos: photos.map((photo) => ({
+        ...photo,
+        report_count: reportCounts.get(photo.id) ?? 0,
+      })),
+      hasMore: merged.length > limit,
+    };
   }
 
-  const photos = (data ?? []) as PhotoRecord[];
-  const reportCounts = await getPhotoReportCounts(photos.map((photo) => photo.id));
-  return photos.map((photo) => ({
-    ...toGalleryPhoto(photo),
+  const { data, error } = await query.limit(limit + 1);
+  if (error) {
+    console.error("getModerationPhotos", error.message);
+    return { photos: [], hasMore: false };
+  }
+  const rows = (data ?? []) as PhotoRecord[];
+  const pageRows = rows.slice(0, limit);
+  const reportCounts = await getPhotoReportCounts(pageRows.map((photo) => photo.id));
+  const photos = await toGalleryPhotos(pageRows);
+  return {
+    photos: photos.map((photo) => ({
+      ...photo,
     report_count: reportCounts.get(photo.id) ?? 0,
-  }));
+    })),
+    hasMore: rows.length > limit,
+  };
 }

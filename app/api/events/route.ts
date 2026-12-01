@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { expectedHostPasscode } from "@/lib/host-auth";
+import { consumeRateLimit } from "@/lib/rate-limit";
 import {
   isLayoutId,
   isThemeId,
@@ -42,15 +43,45 @@ export async function POST(request: Request) {
     );
   }
 
+  const rate = await consumeRateLimit(request, "event-create", 10, 60 * 60);
+  if (!rate.ok) {
+    return NextResponse.json(
+      { error: "Proteksi rate limit belum siap. Jalankan migrasi Supabase terbaru." },
+      { status: 503 },
+    );
+  }
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: "Terlalu banyak percobaan. Coba lagi dalam satu jam." },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfter) } },
+    );
+  }
+
   let body: CreateEventBody;
   try {
-    body = (await request.json()) as CreateEventBody;
+    const value: unknown = await request.json();
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return NextResponse.json(
+        { error: "Format request tidak valid." },
+        { status: 400 },
+      );
+    }
+    body = value as CreateEventBody;
   } catch {
     return NextResponse.json({ error: "Format request tidak valid." }, { status: 400 });
   }
 
-  if (body.passcode !== expected) {
+  if (typeof body.passcode !== "string" || body.passcode !== expected) {
     return NextResponse.json({ error: "Passcode salah." }, { status: 401 });
+  }
+
+  if (
+    (body.name !== undefined && typeof body.name !== "string") ||
+    (body.welcome !== undefined && typeof body.welcome !== "string") ||
+    (body.lockTheme !== undefined && typeof body.lockTheme !== "boolean") ||
+    (body.lockLayout !== undefined && typeof body.lockLayout !== "boolean")
+  ) {
+    return NextResponse.json({ error: "Format request tidak valid." }, { status: 400 });
   }
 
   const name = (body.name ?? "").trim();

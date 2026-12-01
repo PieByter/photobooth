@@ -158,7 +158,10 @@ export default async function PhotoPage({ params }: PhotoPageProps) {
             </div>
 
             <div className="photo-page__actions">
-              <a href={photo.url} download className="btn btn--primary">
+              <a
+                href={`/api/photos/download?eventSlug=${encodeURIComponent(event.slug)}&photoId=${encodeURIComponent(photo.id)}`}
+                className="btn btn--primary"
+              >
                 <Download />
                 Unduh foto
               </a>

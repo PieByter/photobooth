@@ -312,9 +312,11 @@ export function GalleryGrid({
               >
                 <ChevronRight />
               </button>
-              <a href={active.url} download target="_blank" rel="noreferrer">
+              <a
+                href={`/api/photos/download?eventSlug=${encodeURIComponent(eventSlug)}&photoId=${encodeURIComponent(active.id)}`}
+              >
                 <Download />
-                Buka file
+                Unduh
               </a>
               <button
                 type="button"
