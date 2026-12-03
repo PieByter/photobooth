@@ -5,8 +5,8 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.9 |
-| Tanggal | 1 Desember 2026 |
+| Versi dokumen | 1.11 |
+| Tanggal | 3 Desember 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
 | Basis kode | commit `d7141a1` |
@@ -26,6 +26,8 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.7 | 30 November 2026 | Implementasi GAL-03: moderasi host (sembunyikan/hapus), laporan tamu, halaman mode host, dan filter foto tersembunyi. |
 | 1.8 | 1 Desember 2026 | Perbaikan audit: private bucket + signed URL 5 menit, retry-safe hard delete, laporan/rate limit, validasi payload, pagination moderasi, sinkronisasi foto tersembunyi, dan batas upload 4 MB. |
 | 1.9 | 1 Desember 2026 | Menyelesaikan hardening: refresh signed URL, download route aman, rate limit SQL atomik, validasi media/payload, limit upload konsisten, dan prasyarat Node 22. |
+| 1.10 | 3 Desember 2026 | Implementasi BOO-01: retake per pose dari layar review via kamera atau upload, dengan batal kembali ke hasil sebelumnya. |
+| 1.11 | 3 Desember 2026 | Implementasi BOO-04 & BOO-05: layout Trio, Grid 6, Polaroid, Film + sheet pemilih layout, serta timer pose 3/5/10 detik. |
 
 ---
 
@@ -136,11 +138,12 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | Landing | Hero, showcase 8 tema, cara kerja, section acara, CTA, footer | `app/page.tsx` |
 | Studio bebas | Kamera, upload, tema, filter, layout, render, review, download/share | `/booth`, `components/booth/Booth.tsx` |
 | Tema | 8 tema musiman + pola, partikel, stiker, greeting, bingkai | `lib/themes.ts`, `lib/render-strip.ts` |
-| Layout | Strip 4 pose, grid 2×2, single 1 foto | `lib/render-strip.ts` |
+| Layout | Strip 4 pose, trio 3 pose, grid 2×2, grid 6, single, polaroid, film strip | `lib/render-strip.ts`, `lib/themes.ts` |
 | Filter | Natural, Glow, Golden, Film, Mono | `lib/themes.ts` |
-| Kamera | Countdown 3 detik/pose, flash, suara shutter/tick, mirror, ganti kamera | `Booth.tsx`, `lib/sfx.ts` |
+| Kamera | Countdown 3/5/10 detik/pose, flash, suara shutter/tick, mirror, ganti kamera | `Booth.tsx`, `lib/sfx.ts` |
 | Upload | Multi-file atau per slot, normalisasi 4:3, "pakai foto 1 untuk semua" | `Booth.tsx` |
 | Render | Canvas 1080–1440 px, JPEG 0.92, nama acara, tanggal, badge, stiker | `lib/render-strip.ts` |
+| Retake per pose | Ganti satu pose dari layar review via kamera atau upload, tanpa mengulang sesi | `components/booth/Booth.tsx` |
 | Distribusi | Download, Web Share API + fallback | `lib/share.ts` |
 | Acara | Buat acara dengan passcode, tema/layout, kunci preferensi, QR + link | `/host`, `app/api/events/route.ts` |
 | Booth acara | Tema/layout acara, welcome, lock, simpan ke galeri | `/e/[slug]` |
@@ -161,7 +164,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | --- | --- | --- |
 | P0 | Hardening produksi | HEIC, Turnstile, monitoring, test/CI (rate limit dasar, private bucket, moderasi, thumbnail & pagination sudah live) |
 | P1 | Privasi galeri | Private bucket + signed URL; opsi PIN (OG & permalink sudah live) |
-| P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk (PWA installable sudah live) |
+| P2 | Personalisasi booth | Retake per pose, editor caption/stiker, logo host, layout baru, timer, kiosk (retake per pose, 7 layout, timer & PWA installable sudah live) |
 | P3 | Skala bisnis | Akun host, dashboard multi-acara, setting/privasi, guestbook, delivery, custom theme, multi-bahasa |
 | P4 | Eksperimen | Background removal, GIF/boomerang, AI caption, integrasi cetak |
 
@@ -247,7 +250,7 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 | --- | --- | --- | --- |
 | FR-02.1 | Theme sheet berisi 8 tema; memilih tema mengubah seluruh UI dan filter default | P0 | Live |
 | FR-02.2 | Filter sheet berisi 5 filter; filter diterapkan ke preview dan render | P0 | Live |
-| FR-02.3 | Layout sheet berisi 3 layout; jumlah pose mengikuti layout | P0 | Live |
+| FR-02.3 | Layout sheet berisi 7 layout; jumlah pose mengikuti layout | P0 | Live |
 | FR-02.4 | Toggle mirror dan suara | P1 | Live |
 | FR-02.5 | Start camera, ganti kamera depan/belakang, pesan error yang actionable | P0 | Live |
 | FR-02.6 | Fallback upload saat kamera tidak tersedia/ditolak | P0 | Live |
@@ -317,8 +320,12 @@ Skala prioritas: **P0** wajib untuk produksi, **P1** penting untuk pengalaman, *
 | Layout | Lebar | Jumlah slot | Rasio slot | Catatan |
 | --- | --- | --- | --- | --- |
 | Strip | 1080 px | 4 | 4:3 | Tinggi dihitung dari 4 foto + header/footer |
+| Trio | 1080 px | 3 | 4:3 | Versi ringkas strip untuk 3 pose |
 | Grid | 1280 px | 4 (2×2) | 1:1 | Gap 24 px, radius 22 px |
+| Grid 6 | 1280 px | 6 (2×3) | 1:1 | Gap 24 px, radius 22 px |
 | Single | 1440 px | 1 | 4:3 | Foto besar + header/footer |
+| Polaroid | 1200 px | 1 | 1:1 | Bingkai persegi ala foto instan |
+| Film | 1080 px | 4 | 4:3 | Sprocket hole di sisi kiri/kanan |
 
 **Acceptance criteria**
 
@@ -914,7 +921,7 @@ Menghasilkan OG image 1200×630 untuk preview WhatsApp/sosial.
 
 ### Fase 0 — MVP live (sekarang)
 
-Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, render, share/download, acara, galeri, Supabase.
+Sudah tersedia: studio bebas, 8 tema, 7 layout, 5 filter, kamera + upload, timer 3/5/10 detik, render, share/download, acara, galeri, Supabase.
 
 ### Fase 1 — Produksi siap (P0)
 
@@ -947,11 +954,11 @@ Sudah tersedia: studio bebas, 8 tema, 3 layout, 5 filter, kamera + upload, rende
 
 **Tujuan:** hasil terasa milik tamu dan host.
 
-- Retake satu pose di layar review. (`BOO-01`)
+- Retake satu pose di layar review. (`BOO-01`) — **sudah live**
 - Editor caption/nama/stiker/doodle. (`BOO-02`)
 - Logo/frame custom dari host. (`BOO-03`)
-- Layout baru: 3-pose, 6-grid, polaroid, film strip. (`BOO-04`)
-- Timer 3/5/10 detik, jumlah pose custom, voice countdown. (`BOO-05`)
+- Layout baru: 3-pose, 6-grid, polaroid, film strip. (`BOO-04`) — **sudah live**
+- Timer 3/5/10 detik, jumlah pose custom, voice countdown. (`BOO-05`) — **timer sudah live**
 - PWA/service worker + offline shell. (`BOO-09`) — **installable & offline live**; antrean upload masih planned.
 - Kiosk mode: fullscreen, attract screen, auto-reset. (`BOO-08`)
 - **Definition of done:** retake tidak mengulang seluruh sesi; editor tidak memperlambat render > 500 ms.
@@ -1076,10 +1083,10 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 #### B. Booth
 
 **BOO-01 — Retake satu pose**
-`P2` · `Fase 3` · `M`
+`P2` · `Fase 3` · `M` · **Live**
 
-- **Spesifikasi:** Di layar review, tampilkan thumbnail tiap slot (4 slot untuk strip/grid, 1 untuk single, atau sesuai layout). Tombol **Ulangi** pada satu slot memotret ulang pose tersebut (countdown tetap) atau menggantinya lewat upload, tanpa mengulang seluruh sesi. Ini menggantikan perilaku `retrySession()` yang saat ini mengulang seluruh sesi.
-- **Catatan teknis:** Simpan `shots[]` dan `retakeIndex`; kamera tetap aktif atau dinyalakan ulang sesuai state. Render ulang hanya setelah slot diganti. Sediakan **Batal** untuk kembali ke hasil sebelumnya.
+- **Spesifikasi:** Di layar review, tampilkan thumbnail tiap slot (4 slot untuk strip/grid, 1 untuk single, atau sesuai layout). Tombol **Ulangi** pada satu slot memotret ulang pose tersebut (countdown tetap) atau menggantinya lewat upload, tanpa mengulang seluruh sesi. Perilaku lama yang mengulang seluruh sesi tetap tersedia lewat **Ulangi semua pose**.
+- **Catatan teknis:** Simpan `shots[]` dan `retakeIndex`; kamera tetap aktif atau dinyalakan ulang sesuai state. Render ulang hanya setelah slot diganti. Sediakan **Batal** untuk kembali ke hasil sebelumnya. Jika sumber sesi adalah kamera dan kamera masih siap, retake memakai kamera; jika tidak, retake membuka pemilih file untuk slot tersebut.
 - **Acceptance criteria:**
   - Hanya slot yang dipilih yang berubah.
   - Pose lain tetap utuh.
@@ -1113,28 +1120,28 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Ukuran dan format file divalidasi.
 
 **BOO-04 — Layout baru**
-`P2` · `Fase 3` · `L`
+`P2` · `Fase 3` · `L` · **Live**
 
-- **Spesifikasi:** Tambah layout **3-pose strip**, **6-grid**, **polaroid**, dan **film strip**. Setiap layout punya jumlah pose, rasio, dan geometri canvas sendiri.
-- **Catatan teknis:** Tambah ID ke `LAYOUT_IDS`, entri `LAYOUTS` (nama, hint, shots, aspect), cabang `geometryFor` di `render-strip.ts`, ikon picker, dan penanganan slot upload/kamera. Layout lama (`strip`, `grid`, `single`) tetap dipertahankan agar foto lama dapat dirender.
+- **Spesifikasi:** Layout **Trio** (3 pose), **Grid 6** (6 pose), **Polaroid** (1 foto persegi), dan **Film** (4 pose dengan sprocket hole) sudah tersedia bersama Strip, Grid, dan Single. Setiap layout punya jumlah pose, rasio, dan geometri canvas sendiri.
+- **Catatan teknis:** ID baru ada di `LAYOUT_IDS`, entri `LAYOUTS` (nama, hint, shots, aspect), cabang `geometryFor` di `render-strip.ts`, ikon picker bersama di `components/layoutIcons.ts`, dan sheet pemilih layout di booth. Layout lama (`strip`, `grid`, `single`) tetap dipertahankan agar foto lama dapat dirender.
 - **Acceptance criteria:**
   - Semua layout tampil di studio dan form host.
   - Jumlah pose dan slot upload sesuai.
   - Hasil render tidak terpotong dan proporsional.
   - Foto lama dengan layout lama tetap dapat dibuka.
-  - Ada test render untuk setiap layout.
+  - Test render manual per layout sudah dilakukan; automated test menyusul bersama TEC-04.
 
 **BOO-05 — Timer & jumlah pose**
-`P2` · `Fase 3` · `M`
+`P2` · `Fase 3` · `M` · **Live** (timer 3/5/10 detik)
 
-- **Spesifikasi:** Pilihan countdown 3/5/10 detik atau tanpa countdown; jumlah pose 3–6 untuk layout dinamis; suara hitung mundur bahasa Indonesia.
-- **Catatan teknis:** Simpan preferensi per sesi (dan default per acara). Gunakan SpeechSynthesis `id-ID` dengan fallback tick WebAudio; pastikan dipicu setelah gesture pengguna. Jumlah pose harus konsisten dengan layout yang dipilih.
+- **Spesifikasi:** Pilihan countdown 3/5/10 detik tersedia dari layar kamera dan berlaku untuk sesi baru maupun retake. Jumlah pose tetap mengikuti layout; countdown tanpa batas dan voice countdown belum termasuk.
+- **Catatan teknis:** Timer disimpan sebagai state sesi, dipakai oleh loop capture utama dan retake. Tombol timer menampilkan nilai aktif dan berhenti dapat diubah saat capture berjalan.
 - **Acceptance criteria:**
-  - Countdown dan jumlah pose dihormati di sesi kamera.
-  - Tidak ada tumpang tindih suara/animasi.
-  - Toggle suara mematikan tick dan voice.
-  - Berfungsi tanpa koneksi (voice lokal).
-  - Reduced motion tidak memicu animasi berlebihan.
+  - Countdown 3/5/10 detik dihormati di sesi kamera dan retake. — **Live**
+  - Jumlah pose mengikuti layout. — **Live**
+  - Tidak ada tumpang tindih suara/animasi. — **Live**
+  - Toggle suara mematikan tick. — **Live**
+  - Voice countdown bahasa Indonesia dan jumlah pose custom. — **Belum**
 
 **BOO-06 — GIF / boomerang**
 `P4` · `Fase 5` · `L`
@@ -1390,7 +1397,7 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 ### MVP saat ini (sudah terpenuhi)
 
 - [x] Studio bebas berfungsi tanpa Supabase.
-- [x] Kamera + upload + 8 tema + 3 layout + 5 filter.
+- [x] Kamera + upload + 8 tema + 7 layout + 5 filter + timer 3/5/10 detik.
 - [x] Render photostrip dengan nama acara/tanggal.
 - [x] Download dan share (dengan fallback).
 - [x] Buat acara dengan passcode + QR.

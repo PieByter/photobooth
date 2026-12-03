@@ -22,16 +22,15 @@ import {
   GalleryVerticalEnd,
   ImagePlus,
   Images,
-  LayoutGrid,
   Loader2,
   Lock,
   Maximize2,
   Plus,
-  RectangleHorizontal,
   RotateCcw,
   Share2,
   ShieldCheck,
   Sparkles,
+  Timer,
   TriangleAlert,
   Upload,
   Volume2,
@@ -41,6 +40,7 @@ import {
 } from "lucide-react";
 
 import { Ambient } from "@/components/Ambient";
+import { LAYOUT_ICONS } from "@/components/layoutIcons";
 import { Logo } from "@/components/Logo";
 import { ThemeArt } from "@/components/ThemeArt";
 import {
@@ -64,7 +64,7 @@ import { bytesToSize, cn, sleep } from "@/lib/utils";
 
 type CameraState = "idle" | "starting" | "ready" | "denied" | "unsupported";
 type Phase = "setup" | "capturing" | "rendering" | "review";
-type Sheet = "theme" | "filter" | null;
+type Sheet = "theme" | "filter" | "layout" | null;
 
 type Result = {
   blob: Blob;
@@ -82,12 +82,6 @@ type Toast = {
 type PhotoResponse = {
   photo?: { id: string; url: string };
   error?: string;
-};
-
-const layoutIcons: Record<LayoutId, typeof GalleryVerticalEnd> = {
-  strip: GalleryVerticalEnd,
-  grid: LayoutGrid,
-  single: RectangleHorizontal,
 };
 
 function captureFrame(video: HTMLVideoElement, mirror: boolean): string | null {
@@ -198,6 +192,7 @@ export function Booth({
   );
   const [mirror, setMirror] = useState(true);
   const [soundOn, setSoundOn] = useState(true);
+  const [countdownSeconds, setCountdownSeconds] = useState<3 | 5 | 10>(3);
   const [camera, setCamera] = useState<CameraState>("idle");
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const [phase, setPhase] = useState<Phase>("setup");
@@ -214,12 +209,15 @@ export function Booth({
   const [draftShots, setDraftShots] = useState<Array<string | null>>([]);
   const [preparingUpload, setPreparingUpload] = useState(false);
   const [zoomOpen, setZoomOpen] = useState(false);
+  const [retakeIndex, setRetakeIndex] = useState<number | null>(null);
+  const [retaking, setRetaking] = useState<number | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   const theme = themeById(themeId);
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const LayoutIcon = LAYOUT_ICONS[layout];
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -227,6 +225,10 @@ export function Booth({
   const renderTokenRef = useRef(0);
   const resultUrlRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const retakeInputRef = useRef<HTMLInputElement>(null);
+  const retakeSlotRef = useRef<number | null>(null);
+  const retakeIndexRef = useRef<number | null>(null);
+  const retakeBusyRef = useRef(false);
   const uploadModeRef = useRef<"single" | "multi">("multi");
   const uploadSlotRef = useRef(0);
   const lastSourceRef = useRef<"camera" | "upload" | null>(null);
@@ -256,6 +258,21 @@ export function Booth({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+  }
+
+  function setRetakeTarget(index: number | null) {
+    retakeIndexRef.current = index;
+    setRetakeIndex(index);
+  }
+
+  async function waitForVideoReady(timeoutMs = 4000) {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+      const video = videoRef.current;
+      if (video && video.readyState >= 2 && video.videoWidth > 0) return;
+      await sleep(80);
+    }
+    throw new Error("Kamera belum siap. Coba lagi sebentar.");
   }
 
   useEffect(() => {
@@ -391,13 +408,19 @@ export function Booth({
   }
 
   function selectLayout(next: LayoutId) {
+    setSheet(null);
     if (event?.lockLayout) return;
     setLayout(next);
-    setSheet(null);
     if (result) {
       clearResult();
       setPhase("setup");
     }
+  }
+
+  function cycleCountdown() {
+    setCountdownSeconds((current) =>
+      current === 3 ? 5 : current === 5 ? 10 : 3,
+    );
   }
 
   function selectFilter(next: FilterId) {
@@ -422,6 +445,12 @@ export function Booth({
     abortRef.current = true;
     setCountdown(null);
     setShotIndex(0);
+    if (retakeIndexRef.current !== null) {
+      setRetakeTarget(null);
+      setRetaking(null);
+      setPhase("review");
+      return;
+    }
     setPhase("setup");
   }
 
@@ -478,6 +507,8 @@ export function Booth({
     setShots([]);
     setSavedUrl(null);
     setSheet(null);
+    setRetakeTarget(null);
+    setRetaking(null);
     lastSourceRef.current = "camera";
     abortRef.current = false;
     setPhase("capturing");
@@ -489,7 +520,7 @@ export function Booth({
       for (let index = 0; index < needed; index += 1) {
         if (abortRef.current) return;
         setShotIndex(index + 1);
-        for (let tick = 3; tick >= 1; tick -= 1) {
+        for (let tick: number = countdownSeconds; tick >= 1; tick -= 1) {
           if (abortRef.current) return;
           setCountdown(tick);
           if (soundOn) {
@@ -524,6 +555,7 @@ export function Booth({
   async function renderResult(
     shotList: string[],
     overrides?: { themeId?: ThemeId; layout?: LayoutId; filter?: FilterId },
+    fallbackPhase: Phase = "setup",
   ) {
     const token = renderTokenRef.current + 1;
     renderTokenRef.current = token;
@@ -546,12 +578,124 @@ export function Booth({
       setPhase("review");
       if (soundOn) playSparkle();
     } catch (error) {
-      setPhase("setup");
+      setPhase(fallbackPhase);
       showToast(
         error instanceof Error ? error.message : "Gagal menyusun photostrip.",
         "error",
       );
     }
+  }
+
+  function pickRetakeFile(index: number) {
+    if (retakeBusyRef.current) return;
+    const input = retakeInputRef.current;
+    if (!input) return;
+    retakeSlotRef.current = index;
+    input.value = "";
+    input.click();
+  }
+
+  async function handleRetakeFile(changeEvent: ChangeEvent<HTMLInputElement>) {
+    const file = changeEvent.target.files?.[0];
+    changeEvent.target.value = "";
+    const index = retakeSlotRef.current;
+    retakeSlotRef.current = null;
+    if (!file || index === null) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("Pilih file gambar (JPG, PNG, atau WebP).", "error");
+      return;
+    }
+    if (retakeBusyRef.current) return;
+
+    retakeBusyRef.current = true;
+    setRetaking(index);
+    const wasSaved = Boolean(savedUrl);
+    try {
+      const dataUrl = await normalizeUploadImage(file);
+      const updated = shots.map((shot, itemIndex) =>
+        itemIndex === index ? dataUrl : shot,
+      );
+      setShots(updated);
+      await renderResult(updated, undefined, "review");
+      if (wasSaved) {
+        showToast("Pose diganti. Simpan ulang ke galeri untuk memperbarui.");
+      }
+    } catch (error) {
+      setPhase("review");
+      showToast(
+        error instanceof Error ? error.message : "Gagal mengganti pose.",
+        "error",
+      );
+    } finally {
+      retakeBusyRef.current = false;
+      setRetaking(null);
+    }
+  }
+
+  async function retakeWithCamera(index: number) {
+    if (retakeBusyRef.current) return;
+    if (camera !== "ready") {
+      pickRetakeFile(index);
+      return;
+    }
+
+    retakeBusyRef.current = true;
+    setRetakeTarget(index);
+    setRetaking(index);
+    abortRef.current = false;
+    setSheet(null);
+    setPhase("capturing");
+    setShotIndex(index + 1);
+    const wasSaved = Boolean(savedUrl);
+
+    try {
+      await waitForVideoReady();
+      for (let tick: number = countdownSeconds; tick >= 1; tick -= 1) {
+        if (abortRef.current) return;
+        setCountdown(tick);
+        if (soundOn) {
+          if (tick === 1) playFinalTick();
+          else playTick();
+        }
+        await sleep(1000);
+      }
+      if (abortRef.current) return;
+      setCountdown(null);
+      const frame = captureFrame(videoRef.current!, mirror);
+      if (!frame) throw new Error("Kamera belum siap. Coba lagi.");
+      const updated = shots.map((shot, itemIndex) =>
+        itemIndex === index ? frame : shot,
+      );
+      setShots(updated);
+      setFlashKey((value) => value + 1);
+      if (soundOn) playShutter();
+      await sleep(650);
+      await renderResult(updated, undefined, "review");
+      if (wasSaved) {
+        showToast("Pose diganti. Simpan ulang ke galeri untuk memperbarui.");
+      }
+    } catch (error) {
+      if (!abortRef.current) {
+        setPhase("review");
+        showToast(
+          error instanceof Error ? error.message : "Gagal memotret ulang.",
+          "error",
+        );
+      }
+    } finally {
+      retakeBusyRef.current = false;
+      setRetaking(null);
+      setRetakeTarget(null);
+    }
+  }
+
+  function startRetake(index: number) {
+    if (phase !== "review" || !result || retakeBusyRef.current) return;
+    if (camera === "ready" && lastSourceRef.current === "camera") {
+      void retakeWithCamera(index);
+      return;
+    }
+    pickRetakeFile(index);
   }
 
   async function handleFiles(eventChange: ChangeEvent<HTMLInputElement>) {
@@ -695,6 +839,10 @@ export function Booth({
 
   const cameraReady = camera === "ready";
   const captureOverlay = phase === "capturing" && countdown !== null;
+  const captureLabel =
+    retakeIndex !== null
+      ? `Ganti pose ${retakeIndex + 1} dari ${shotsNeeded}`
+      : `Pose ${Math.max(shotIndex, 1)} dari ${shotsNeeded}`;
 
   return (
     <main className="booth-shell" style={themeVars}>
@@ -788,7 +936,8 @@ export function Booth({
                     ? "Satu pose"
                     : `${LAYOUTS[layout].shots} pose`}{" "}
                   sudah dirangkai dengan bingkai {theme.name}. Unduh, bagikan,
-                  atau simpan ke galeri acara.
+                  atau simpan ke galeri acara. Ketuk salah satu pose untuk
+                  menggantinya.
                 </p>
                 <div className="review__meta">
                   <span className="review__chip">
@@ -799,6 +948,48 @@ export function Booth({
                   <span className="review__chip">{LAYOUTS[layout].name}</span>
                   <span className="review__chip">{FILTERS[filter].name}</span>
                   <span className="review__chip">{bytesToSize(result.blob.size)}</span>
+                </div>
+
+                <div className="review__poses">
+                  <div className="review__poses-head">
+                    <span>Pose</span>
+                    <span>Ketuk untuk ganti</span>
+                  </div>
+                  <div
+                    className={cn(
+                      "review__pose-grid",
+                      shotsNeeded === 1 && "review__pose-grid--single",
+                      shotsNeeded === 3 && "review__pose-grid--three",
+                      shotsNeeded === 6 && "review__pose-grid--six",
+                    )}
+                  >
+                    {shots.slice(0, shotsNeeded).map((shot, index) => (
+                      <button
+                        key={index}
+                        type="button"
+                        className="review__pose"
+                        onClick={() => startRetake(index)}
+                        disabled={retaking !== null || uploading}
+                        aria-label={`Ganti pose ${index + 1}`}
+                        title={
+                          camera === "ready" && lastSourceRef.current === "camera"
+                            ? `Foto ulang pose ${index + 1} dengan kamera`
+                            : `Ganti foto pose ${index + 1} dari perangkat`
+                        }
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={shot} alt={`Pose ${index + 1}`} />
+                        <span className="review__pose-overlay">
+                          {retaking === index ? (
+                            <Loader2 className="spin" />
+                          ) : (
+                            <RotateCcw />
+                          )}
+                          {retaking === index ? "Memproses..." : "Ganti"}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="review__actions">
@@ -813,7 +1004,7 @@ export function Booth({
                         type="button"
                         className="btn btn--primary btn--block"
                         onClick={() => void handleSaveToGallery()}
-                        disabled={uploading}
+                        disabled={uploading || retaking !== null}
                       >
                         {uploading ? <Loader2 className="spin" /> : <CheckCircle2 />}
                         {uploading ? "Menyimpan..." : "Simpan ke galeri"}
@@ -834,6 +1025,7 @@ export function Booth({
                     type="button"
                     className="btn btn--light btn--block"
                     onClick={() => void (event ? handleDownload() : handleShare())}
+                    disabled={retaking !== null || uploading}
                   >
                     {event ? <Download /> : <Share2 />}
                     {event ? "Unduh ke perangkat" : "Bagikan"}
@@ -843,9 +1035,10 @@ export function Booth({
                     type="button"
                     className="btn btn--ghost btn--block"
                     onClick={retrySession}
+                    disabled={retaking !== null || uploading}
                   >
                     <RotateCcw />
-                    Ulangi pose
+                    Ulangi semua pose
                   </button>
                 </div>
 
@@ -899,51 +1092,49 @@ export function Booth({
                           Live
                         </span>
                         <div className="stage-tools">
-                          <div
-                            className="layout-switch"
-                            role="group"
-                            aria-label="Pilih layout photostrip"
+                          <button
+                            type="button"
+                            className="stage-chip"
+                            onClick={cycleCountdown}
+                            disabled={phase !== "setup"}
+                            aria-label={`Timer pose ${countdownSeconds} detik. Ketuk untuk mengubah.`}
+                            title="Timer pose"
                           >
-                            {LAYOUT_IDS.map((id) => {
-                              const Icon = layoutIcons[id];
-                              const locked = Boolean(event?.lockLayout);
-                              return (
-                                <button
-                                  key={id}
-                                  type="button"
-                                  className={cn("layout-btn", layout === id && "is-active")}
-                                  onClick={() => selectLayout(id)}
-                                  disabled={(locked && layout !== id) || phase !== "setup"}
-                                  aria-label={`Layout ${LAYOUTS[id].name}`}
-                                  title={
-                                    locked
-                                      ? "Layout dikunci oleh host"
-                                      : `${LAYOUTS[id].name} · ${LAYOUTS[id].hint}`
-                                  }
-                                >
-                                  <Icon />
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div className="layout-switch">
-                            <button
-                              type="button"
-                              className="layout-btn"
-                              onClick={openUploadSheet}
-                              disabled={phase !== "setup"}
-                              aria-label={`Unggah ${shotsNeeded} foto`}
-                              title="Unggah foto"
-                            >
-                              <ImagePlus />
-                            </button>
-                          </div>
+                            <Timer />
+                            <span>{countdownSeconds}s</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="stage-chip"
+                            onClick={() => setSheet("layout")}
+                            disabled={phase !== "setup"}
+                            aria-label={`Layout ${LAYOUTS[layout].name}. Ketuk untuk mengganti.`}
+                            title={
+                              event?.lockLayout
+                                ? "Layout dikunci oleh host"
+                                : "Ganti layout"
+                            }
+                          >
+                            <LayoutIcon />
+                            <span>{LAYOUTS[layout].name}</span>
+                            {event?.lockLayout && <Lock />}
+                          </button>
+                          <button
+                            type="button"
+                            className="stage-icon-btn"
+                            onClick={openUploadSheet}
+                            disabled={phase !== "setup"}
+                            aria-label={`Unggah ${shotsNeeded} foto`}
+                            title="Unggah foto"
+                          >
+                            <ImagePlus />
+                          </button>
                         </div>
                       </div>
                       <span className="hint-chip">
                         {phase === "capturing"
-                          ? `Pose ${Math.max(shotIndex, 1)} dari ${shotsNeeded}`
-                          : `Siap? Tekan tombol · ${shotsNeeded} pose · 3 detik per pose`}
+                          ? captureLabel
+                          : `Siap? Tekan tombol · ${shotsNeeded} pose · ${countdownSeconds} detik per pose`}
                       </span>
                     </>
                   )}
@@ -1013,7 +1204,7 @@ export function Booth({
                         <span className="countdown__label">Bersiap</span>
                       </div>
                       <span className="countdown__caption">
-                        Pose {shotIndex} dari {shotsNeeded}
+                        {captureLabel}
                       </span>
                       <button
                         type="button"
@@ -1091,33 +1282,26 @@ export function Booth({
             </button>
             <span className="dock-divider" />
             {!cameraReady ? (
-              <div
-                className="layout-switch dock-layout"
-                role="group"
-                aria-label="Pilih layout photostrip"
+              <button
+                type="button"
+                className="dock-btn"
+                onClick={() => setSheet("layout")}
+                title={
+                  event?.lockLayout
+                    ? "Layout dikunci oleh host"
+                    : "Ganti layout"
+                }
+                disabled={phase !== "setup"}
               >
-                {LAYOUT_IDS.map((id) => {
-                  const Icon = layoutIcons[id];
-                  const locked = Boolean(event?.lockLayout);
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={cn("layout-btn", layout === id && "is-active")}
-                      onClick={() => selectLayout(id)}
-                      disabled={(locked && layout !== id) || phase !== "setup"}
-                      aria-label={`Layout ${LAYOUTS[id].name}`}
-                      title={
-                        locked
-                          ? "Layout dikunci oleh host"
-                          : `${LAYOUTS[id].name} · ${LAYOUTS[id].hint}`
-                      }
-                    >
-                      <Icon />
-                    </button>
-                  );
-                })}
-              </div>
+                <span className="dock-btn__icon">
+                  <LayoutIcon />
+                </span>
+                <span className="dock-btn__label">
+                  <small>Layout</small>
+                  {LAYOUTS[layout].name}
+                </span>
+                {event?.lockLayout && <Lock size={12} />}
+              </button>
             ) : (
               <>
                 <button
@@ -1168,6 +1352,14 @@ export function Booth({
         onChange={(value) => void handleFiles(value)}
       />
 
+      <input
+        ref={retakeInputRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(value) => void handleRetakeFile(value)}
+      />
+
       {sheet && (
         <div
           className="sheet-backdrop"
@@ -1178,20 +1370,34 @@ export function Booth({
             className={cn("sheet glass glass--deep", sheet === "filter" && "sheet--filters")}
             role="dialog"
             aria-modal="true"
-            aria-label={sheet === "theme" ? "Pilih tema" : "Pilih filter"}
+            aria-label={
+              sheet === "theme"
+                ? "Pilih tema"
+                : sheet === "filter"
+                  ? "Pilih filter"
+                  : "Pilih layout"
+            }
             onClick={(clickEvent) => clickEvent.stopPropagation()}
           >
             <div className="sheet__head">
               <div>
                 <h2 className="sheet__title">
-                  {sheet === "theme" ? "Pilih suasana" : "Pilih warna"}
+                  {sheet === "theme"
+                    ? "Pilih suasana"
+                    : sheet === "filter"
+                      ? "Pilih warna"
+                      : "Pilih layout"}
                 </h2>
                 <p className="sheet__copy">
                   {sheet === "theme"
                     ? event?.lockTheme
                       ? "Tema acara ini dikunci oleh host. Kamu tetap bisa memilih layout dan warna."
                       : "Tema mengubah palet, stiker, dan bingkai photostrip secara langsung."
-                    : "Filter diterapkan ke foto dan ke hasil akhir. Pilih yang paling cocok dengan cahayamu."}
+                    : sheet === "filter"
+                      ? "Filter diterapkan ke foto dan ke hasil akhir. Pilih yang paling cocok dengan cahayamu."
+                      : event?.lockLayout
+                        ? "Layout acara ini dikunci oleh host."
+                        : "Pilih jumlah pose dan bentuk photostrip. Layout baru berlaku untuk sesi berikutnya."}
                 </p>
               </div>
               <button
@@ -1240,7 +1446,7 @@ export function Booth({
                   );
                 })}
               </div>
-            ) : (
+            ) : sheet === "filter" ? (
               <div className="filter-picker">
                 {FILTER_IDS.map((id) => {
                   const active = id === filter;
@@ -1261,6 +1467,50 @@ export function Booth({
                         />
                       </span>
                       <span className="filter-tile__name">{FILTERS[id].name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="layout-picker">
+                {LAYOUT_IDS.map((id) => {
+                  const Icon = LAYOUT_ICONS[id];
+                  const active = id === layout;
+                  const locked = Boolean(event?.lockLayout) && !active;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={cn(
+                        "layout-tile",
+                        active && "is-active",
+                        locked && "is-locked",
+                      )}
+                      onClick={() => selectLayout(id)}
+                      disabled={locked}
+                      aria-pressed={active}
+                    >
+                      <span className="layout-tile__icon">
+                        <Icon />
+                      </span>
+                      <span className="layout-tile__meta">
+                        <span className="layout-tile__name">
+                          {LAYOUTS[id].name}
+                        </span>
+                        <span className="layout-tile__hint">
+                          {LAYOUTS[id].hint} · {LAYOUTS[id].shots} pose
+                        </span>
+                      </span>
+                      {active && (
+                        <span className="layout-tile__check">
+                          <Check />
+                        </span>
+                      )}
+                      {locked && (
+                        <span className="layout-tile__lock">
+                          <Lock />
+                        </span>
+                      )}
                     </button>
                   );
                 })}

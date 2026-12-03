@@ -9,16 +9,15 @@ import {
   Copy,
   GalleryVerticalEnd,
   ImageIcon,
-  LayoutGrid,
   Loader2,
   Lock,
   QrCode,
-  RectangleHorizontal,
   Sparkles,
   TriangleAlert,
   Users,
 } from "lucide-react";
 
+import { LAYOUT_ICONS } from "@/components/layoutIcons";
 import { ThemeArt } from "@/components/ThemeArt";
 import {
   LAYOUTS,
@@ -49,11 +48,7 @@ type EventResponse = {
   error?: string;
 };
 
-const layoutIcons: Record<LayoutId, typeof GalleryVerticalEnd> = {
-  strip: GalleryVerticalEnd,
-  grid: LayoutGrid,
-  single: RectangleHorizontal,
-};
+const layoutOptions = Object.keys(LAYOUTS) as LayoutId[];
 
 export function HostStudio({
   configured,
@@ -383,8 +378,8 @@ export function HostStudio({
           <div className="field">
             <span className="field__label">Layout photostrip</span>
             <div className="layout-options" role="radiogroup" aria-label="Layout">
-              {(Object.keys(LAYOUTS) as LayoutId[]).map((id) => {
-                const Icon = layoutIcons[id];
+              {layoutOptions.map((id) => {
+                const Icon = LAYOUT_ICONS[id];
                 return (
                   <button
                     key={id}
@@ -392,6 +387,7 @@ export function HostStudio({
                     className={cn("layout-option", layout === id && "is-active")}
                     onClick={() => setLayout(id)}
                     aria-pressed={layout === id}
+                    title={`${LAYOUTS[id].hint} · ${LAYOUTS[id].shots} pose`}
                   >
                     <Icon />
                     {LAYOUTS[id].name}

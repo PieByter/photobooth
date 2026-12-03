@@ -11,7 +11,15 @@ export const THEME_IDS = [
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
-export const LAYOUT_IDS = ["strip", "grid", "single"] as const;
+export const LAYOUT_IDS = [
+  "strip",
+  "strip3",
+  "grid",
+  "grid6",
+  "single",
+  "polaroid",
+  "film",
+] as const;
 export type LayoutId = (typeof LAYOUT_IDS)[number];
 
 export const FILTER_IDS = ["clean", "glow", "warm", "film", "mono"] as const;
@@ -94,9 +102,13 @@ export const LAYOUTS: Record<
   LayoutId,
   { name: string; hint: string; shots: number; aspect: number }
 > = {
-  strip: { name: "Strip", hint: "4 pose klasik", shots: 4, aspect: 1080 / 3286 },
-  grid: { name: "Grid", hint: "4 pose grid", shots: 4, aspect: 1280 / 1458 },
-  single: { name: "Single", hint: "1 foto besar", shots: 1, aspect: 1440 / 1315 },
+  strip: { name: "Strip", hint: "4 pose klasik", shots: 4, aspect: 1080 / 3464 },
+  strip3: { name: "Trio", hint: "3 pose vertikal", shots: 3, aspect: 1080 / 2552 },
+  grid: { name: "Grid", hint: "4 pose grid", shots: 4, aspect: 1280 / 1468 },
+  grid6: { name: "Grid 6", hint: "6 pose grid", shots: 6, aspect: 1280 / 2076 },
+  single: { name: "Single", hint: "1 foto besar", shots: 1, aspect: 1440 / 1327 },
+  polaroid: { name: "Polaroid", hint: "1 foto instan", shots: 1, aspect: 1200 / 1430 },
+  film: { name: "Film", hint: "4 pose film strip", shots: 4, aspect: 1080 / 3088 },
 };
 
 export const THEMES: Theme[] = [

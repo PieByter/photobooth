@@ -12,7 +12,9 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Tema mengubah semuanya** — palet, ambient, partikel, stiker, copy, dan bingkai photostrip.
 - **Kamera langsung di browser** — countdown 3 detik, flash, suara shutter, mirror, ganti kamera depan/belakang.
 - **Upload per frame** — isi 4 slot satu per satu atau pilih 4 foto sekaligus; setiap foto dinormalisasi ke 4:3 sebelum dirangkai. Tersedia juga opsi “pakai foto 1 untuk semua pose”.
-- **3 layout** — strip 4 pose, grid 2×2, atau satu foto besar. Layout bisa diganti dari dock walau kamera belum aktif.
+- **Retake per pose** — di layar review, ketuk salah satu pose untuk memotret ulang dengan kamera atau menggantinya lewat upload; pose lain tetap utuh.
+- **7 layout** — strip 4 pose, trio 3 pose, grid 2×2, grid 6, single, polaroid, dan film strip. Layout bisa diganti dari dock walau kamera belum aktif.
+- **Timer pose 3/5/10 detik** — atur jeda countdown langsung dari layar kamera; pilihan berlaku untuk sesi baru dan retake.
 - **5 filter** — Natural, Glow, Golden, Film, Mono.
 - **Render photostrip 1080–1440 px** langsung di canvas, lengkap dengan tanggal, nama acara, dan stiker tema.
 - **Unduh / bagikan** — pakai Web Share API di HP, fallback ke download.

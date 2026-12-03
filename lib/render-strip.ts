@@ -89,6 +89,35 @@ function geometryFor(layout: LayoutId): Geometry {
     };
   }
 
+  if (layout === "grid6") {
+    const width = 1280;
+    const pad = 76;
+    const gap = 24;
+    const header = 152;
+    const footer = 220;
+    const size = (width - pad * 2 - gap) / 2;
+    const slots: Slot[] = [];
+    for (let row = 0; row < 3; row += 1) {
+      for (let col = 0; col < 2; col += 1) {
+        slots.push({
+          x: pad + col * (size + gap),
+          y: header + row * (size + gap),
+          w: size,
+          h: size,
+        });
+      }
+    }
+    return {
+      width,
+      height: header + size * 3 + gap * 2 + footer,
+      pad,
+      header,
+      footer,
+      gap,
+      slots,
+    };
+  }
+
   if (layout === "single") {
     const width = 1440;
     const pad = 90;
@@ -104,6 +133,73 @@ function geometryFor(layout: LayoutId): Geometry {
       footer,
       gap: 0,
       slots: [{ x: pad, y: header, w: photoWidth, h: photoHeight }],
+    };
+  }
+
+  if (layout === "polaroid") {
+    const width = 1200;
+    const pad = 90;
+    const header = 150;
+    const footer = 260;
+    const photoSize = width - pad * 2;
+    return {
+      width,
+      height: header + photoSize + footer,
+      pad,
+      header,
+      footer,
+      gap: 0,
+      slots: [{ x: pad, y: header, w: photoSize, h: photoSize }],
+    };
+  }
+
+  if (layout === "film") {
+    const width = 1080;
+    const pad = 96;
+    const gap = 18;
+    const header = 150;
+    const footer = 220;
+    const photoWidth = width - pad * 2;
+    const photoHeight = Math.round(photoWidth * 0.75);
+    const slots: Slot[] = Array.from({ length: 4 }, (_, index) => ({
+      x: pad,
+      y: header + index * (photoHeight + gap),
+      w: photoWidth,
+      h: photoHeight,
+    }));
+    return {
+      width,
+      height: header + photoHeight * 4 + gap * 3 + footer,
+      pad,
+      header,
+      footer,
+      gap,
+      slots,
+    };
+  }
+
+  if (layout === "strip3") {
+    const width = 1080;
+    const pad = 64;
+    const gap = 30;
+    const header = 154;
+    const footer = 196;
+    const photoWidth = width - pad * 2;
+    const photoHeight = Math.round(photoWidth * 0.75);
+    const slots: Slot[] = Array.from({ length: 3 }, (_, index) => ({
+      x: pad,
+      y: header + index * (photoHeight + gap),
+      w: photoWidth,
+      h: photoHeight,
+    }));
+    return {
+      width,
+      height: header + photoHeight * 3 + gap * 2 + footer,
+      pad,
+      header,
+      footer,
+      gap,
+      slots,
     };
   }
 
@@ -592,6 +688,22 @@ export async function renderStrip({
     ctx.restore();
   }
 
+  if (layout === "film") {
+    ctx.save();
+    ctx.fillStyle = theme.colors.frameInk;
+    ctx.globalAlpha = 0.14;
+    const holeWidth = 36;
+    const holeHeight = 26;
+    const holeStep = 62;
+    for (let y = 22; y + holeHeight < height - 12; y += holeStep) {
+      roundRectPath(ctx, 22, y, holeWidth, holeHeight, 7);
+      ctx.fill();
+      roundRectPath(ctx, width - 22 - holeWidth, y, holeWidth, holeHeight, 7);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   const stickerCodes = theme.stickers.slice(0, 3);
   const stickerImages = await Promise.all(
     stickerCodes.map((code) => loadImage(stickerUrl(code)).catch(() => null)),
@@ -628,7 +740,12 @@ export async function renderStrip({
   // Photos
   const shotImages = await Promise.all(shots.map((src) => loadImage(src)));
   const filterValue = FILTERS[filter]?.canvas ?? "none";
-  const radius = layout === "grid" ? 22 : 26;
+  const radius =
+    layout === "polaroid"
+      ? 10
+      : layout === "grid" || layout === "grid6" || layout === "film"
+        ? 22
+        : 26;
 
   geometry.slots.forEach((slot, index) => {
     ctx.save();
