@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Instrument_Serif, Inter } from "next/font/google";
 
+import { OfflineUploadQueue } from "@/components/pwa/OfflineUploadQueue";
 import { ServiceWorkerRegister } from "@/components/pwa/ServiceWorkerRegister";
 import "./globals.css";
 
@@ -94,6 +95,7 @@ export default function RootLayout({
     <html lang="id" className={`${inter.variable} ${instrument.variable}`}>
       <body>
         {children}
+        <OfflineUploadQueue />
         <ServiceWorkerRegister />
       </body>
     </html>

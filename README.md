@@ -23,7 +23,7 @@ Photobooth berbasis browser dengan 8 tema musiman, UI **liquid glass** ala iOS t
 - **Mode slideshow acara** — `/e/<slug>/gallery?mode=slideshow`: fullscreen, auto-rotate 5 detik, QR “Ambil foto di sini”, kontrol pause/prev/next, dan Wake Lock.
 - **Thumbnail & pagination** — upload membuat thumbnail WebP ±480 px; grid memuat 24 foto per halaman dengan cursor, jadi acara besar tetap ringan.
 - **OG image & permalink foto** — link acara/galeri punya preview WhatsApp yang menarik; setiap photostrip punya halaman publik `/e/<slug>/p/<photoId>`.
-- **PWA & offline** — installable di Android/iOS lewat “Add to Home Screen”, service worker menyimpan landing + studio, dan ada fallback offline. Antrean upload offline belum termasuk.
+- **PWA & offline** — installable di Android/iOS lewat “Add to Home Screen”, service worker menyimpan landing + studio, ada fallback offline, dan antrean upload galeri berbasis IndexedDB: foto yang gagal saat sinyal acara jelek dicoba ulang otomatis saat online.
 - **Moderasi host & laporan tamu** — `/e/<slug>/gallery?mode=moderate` dengan passcode host untuk menyembunyikan/menghapus foto; tamu bisa menekan **Laporkan** dari lightbox.
 - **Tanpa Supabase tetap jalan** — studio, kamera, tema, render, dan unduh bekerja penuh. Supabase hanya dibutuhkan untuk acara + galeri.
 - **Liquid glass design system** — backdrop blur + saturasi, border gradien, specular highlight, squircle radius, ambient mesh, grain, dan animasi spring.
@@ -136,6 +136,7 @@ components/
   gallery/useLiveGallery.ts # polling foto baru
   host/HostStudio.tsx       # form acara + QR
   pwa/InstallPrompt.tsx     # banner install Android/iOS
+  pwa/OfflineUploadQueue.tsx # retry upload galeri dari IndexedDB
   pwa/ServiceWorkerRegister.tsx # registrasi SW production
 lib/
   themes.ts                 # konfigurasi 8 tema + filter + layout
@@ -143,6 +144,7 @@ lib/
   supabase/server.ts        # service-role client (server only)
   events.ts                 # query event, galeri, foto, moderasi
   host-auth.ts              # validasi passcode host
+  offline-uploads.ts        # antrean upload galeri saat offline (IndexedDB)
   sfx.ts                    # suara shutter/countdown via WebAudio
 supabase/schema.sql         # tabel, RLS, storage bucket
 public/sw.js                # service worker + offline fallback
@@ -190,6 +192,7 @@ File utama: [`app/globals.css`](app/globals.css).
 - Upload galeri bersifat anonim (tamu tidak login). Rate limit berbasis IP-HMAC ada di database untuk pembuatan acara, upload, laporan, download, dan refresh URL. Batas upload adalah 240 per IP/acara/jam; laporan 10 per IP/acara/jam. Turnstile/WAF tetap disarankan untuk acara besar.
 - `HOST_PASSCODE` bukan sistem auth penuh. Mode moderasi memakai header `x-host-passcode` dan menyimpannya di `sessionStorage`; untuk multi-host, ganti dengan Supabase Auth + RLS per pemilik acara.
 - Body limit Vercel serverless sekitar 4.5 MB. Route dan bucket membatasi upload ke 4 MB untuk memberi ruang bagi multipart overhead. Upload langsung dengan signed URL belum diterapkan.
+- Foto yang gagal diunggah saat offline disimpan di IndexedDB (maks. 12 item × 4 MB) dan dicoba ulang saat online/tab aktif. Background Sync lintas-tab belum aktif.
 - Rate limit memakai tabel `api_rate_limits` dan RPC `consume_api_rate_limit`; jalankan `supabase/schema.sql` sebelum menggunakan route acara/foto.
 - Filter canvas memakai `CanvasRenderingContext2D.filter`; browser lama yang tidak mendukung akan menghasilkan foto tanpa filter (tetap bisa diunduh).
 

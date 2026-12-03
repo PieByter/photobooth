@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   ChevronDown,
@@ -18,6 +18,7 @@ import {
 
 import { LAYOUTS, stickerUrl, themeById } from "@/lib/themes";
 import type { GalleryPhoto } from "@/lib/types";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import { useLiveGallery } from "./useLiveGallery";
 
 function shortDate(value: string): string {
@@ -63,6 +64,8 @@ export function GalleryGrid({
   const activeTheme = active ? themeById(active.theme) : null;
   const activeReport =
     active && reportState?.photoId === active.id ? reportState : null;
+  const lightboxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(Boolean(active), lightboxRef);
 
   useEffect(() => {
     if (activeId && !photos.some((photo) => photo.id === activeId)) {
@@ -260,6 +263,7 @@ export function GalleryGrid({
 
       {active && activeTheme && (
         <div
+          ref={lightboxRef}
           className="lightbox"
           role="dialog"
           aria-modal="true"

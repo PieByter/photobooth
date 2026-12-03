@@ -17,6 +17,7 @@ import {
   CameraOff,
   Check,
   CheckCircle2,
+  CloudOff,
   Download,
   FlipHorizontal2,
   GalleryVerticalEnd,
@@ -26,6 +27,7 @@ import {
   Lock,
   Maximize2,
   Plus,
+  RefreshCw,
   RotateCcw,
   Share2,
   ShieldCheck,
@@ -43,6 +45,7 @@ import { Ambient } from "@/components/Ambient";
 import { LAYOUT_ICONS } from "@/components/layoutIcons";
 import { Logo } from "@/components/Logo";
 import { ThemeArt } from "@/components/ThemeArt";
+import { useFocusTrap } from "@/components/useFocusTrap";
 import {
   FILTERS,
   FILTER_IDS,
@@ -57,6 +60,14 @@ import {
   type ThemeId,
 } from "@/lib/themes";
 import { renderStrip, downloadBlob, stripFilename } from "@/lib/render-strip";
+import {
+  enqueueUpload,
+  flushQueuedUploads,
+  UPLOAD_FAILED_EVENT,
+  UPLOAD_FLUSHED_EVENT,
+  type UploadFailedDetail,
+  type UploadFlushedDetail,
+} from "@/lib/offline-uploads";
 import { shareOrDownload } from "@/lib/share";
 import { playFinalTick, playShutter, playSparkle, playTick } from "@/lib/sfx";
 import type { BoothEvent } from "@/lib/types";
@@ -203,6 +214,8 @@ export function Booth({
   const [result, setResult] = useState<Result | null>(null);
   const [savedUrl, setSavedUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [queuedUpload, setQueuedUpload] = useState(false);
+  const [retryingQueue, setRetryingQueue] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -224,6 +237,7 @@ export function Booth({
   const abortRef = useRef(false);
   const renderTokenRef = useRef(0);
   const resultUrlRef = useRef<string | null>(null);
+  const queuedUploadIdRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const retakeInputRef = useRef<HTMLInputElement>(null);
   const retakeSlotRef = useRef<number | null>(null);
@@ -234,6 +248,9 @@ export function Booth({
   const lastSourceRef = useRef<"camera" | "upload" | null>(null);
   const pendingStartRef = useRef(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const uploadSheetRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef<HTMLDivElement>(null);
 
   const shotsNeeded = LAYOUTS[layout].shots;
   const uploadFilledCount = draftShots.filter(Boolean).length;
@@ -347,6 +364,51 @@ export function Booth({
     };
   }, [zoomOpen]);
 
+  useFocusTrap(Boolean(sheet), sheetRef);
+  useFocusTrap(uploadOpen, uploadSheetRef);
+  useFocusTrap(zoomOpen, zoomRef);
+
+  useEffect(() => {
+    const eventSlug = event?.slug;
+    if (!eventSlug) return;
+
+    function onFlushed(flushEvent: Event) {
+      const detail = (flushEvent as CustomEvent<UploadFlushedDetail>).detail;
+      if (
+        !detail ||
+        detail.eventSlug !== eventSlug ||
+        detail.queueId !== queuedUploadIdRef.current
+      ) {
+        return;
+      }
+      queuedUploadIdRef.current = null;
+      setSavedUrl(detail.photo?.url ?? "offline-upload");
+      setQueuedUpload(false);
+      showToast("Foto yang tertunda sudah masuk galeri acara.");
+    }
+
+    function onFailed(flushEvent: Event) {
+      const detail = (flushEvent as CustomEvent<UploadFailedDetail>).detail;
+      if (
+        !detail ||
+        detail.eventSlug !== eventSlug ||
+        detail.queueId !== queuedUploadIdRef.current
+      ) {
+        return;
+      }
+      queuedUploadIdRef.current = null;
+      setQueuedUpload(false);
+      showToast(detail.error, "error");
+    }
+
+    window.addEventListener(UPLOAD_FLUSHED_EVENT, onFlushed);
+    window.addEventListener(UPLOAD_FAILED_EVENT, onFailed);
+    return () => {
+      window.removeEventListener(UPLOAD_FLUSHED_EVENT, onFlushed);
+      window.removeEventListener(UPLOAD_FAILED_EVENT, onFailed);
+    };
+  }, [event?.slug]);
+
   async function startCamera(nextFacing: "user" | "environment" = facing) {
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setCamera("unsupported");
@@ -435,6 +497,8 @@ export function Booth({
   function clearResult() {
     setResult(null);
     setSavedUrl(null);
+    setQueuedUpload(false);
+    queuedUploadIdRef.current = null;
     if (resultUrlRef.current) {
       URL.revokeObjectURL(resultUrlRef.current);
       resultUrlRef.current = null;
@@ -575,6 +639,8 @@ export function Booth({
       resultUrlRef.current = url;
       setResult({ ...output, url });
       setSavedUrl(null);
+      setQueuedUpload(false);
+      queuedUploadIdRef.current = null;
       setPhase("review");
       if (soundOn) playSparkle();
     } catch (error) {
@@ -771,6 +837,25 @@ export function Booth({
     }
   }
 
+  async function queueCurrentStrip() {
+    if (!event || !result) return;
+    const queued = await enqueueUpload({
+      eventSlug: event.slug,
+      theme: themeId,
+      layout,
+      filename: stripFilename(theme, layout),
+      blob: result.blob,
+    });
+    queuedUploadIdRef.current = queued.id;
+    setQueuedUpload(true);
+    setSavedUrl(null);
+    showToast("Tersimpan di perangkat. Akan diunggah otomatis saat online.");
+  }
+
+  function shouldQueueStatus(status: number) {
+    return status >= 500 || status === 408 || status === 429;
+  }
+
   async function handleSaveToGallery() {
     if (!event || !result || uploading) return;
     setUploading(true);
@@ -785,18 +870,61 @@ export function Booth({
         body: formData,
       });
       const payload = (await response.json().catch(() => ({}))) as PhotoResponse;
-      if (!response.ok || !payload.photo) {
+      if (!response.ok) {
+        if (shouldQueueStatus(response.status)) {
+          await queueCurrentStrip();
+          return;
+        }
+        throw new Error(payload.error ?? "Gagal menyimpan ke galeri.");
+      }
+      if (!payload.photo) {
         throw new Error(payload.error ?? "Gagal menyimpan ke galeri.");
       }
       setSavedUrl(payload.photo.url);
+      setQueuedUpload(false);
       showToast("Tersimpan di galeri acara.");
     } catch (error) {
+      const offline = !navigator.onLine || error instanceof TypeError;
+      if (offline) {
+        try {
+          await queueCurrentStrip();
+          return;
+        } catch (queueError) {
+          showToast(
+            queueError instanceof Error
+              ? queueError.message
+              : "Gagal menyimpan antrean offline.",
+            "error",
+          );
+          return;
+        }
+      }
       showToast(
         error instanceof Error ? error.message : "Gagal menyimpan ke galeri.",
         "error",
       );
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function retryQueuedUpload() {
+    if (retryingQueue) return;
+    setRetryingQueue(true);
+    try {
+      const result = await flushQueuedUploads();
+      if (!navigator.onLine) {
+        showToast("Masih offline. Foto tetap tersimpan di perangkat.", "error");
+      } else if (result.remaining > 0) {
+        showToast("Belum bisa mengunggah. Coba lagi sebentar.", "error");
+      }
+    } catch {
+      showToast(
+        "Belum bisa mengunggah. Foto tetap tersimpan di perangkat.",
+        "error",
+      );
+    } finally {
+      setRetryingQueue(false);
     }
   }
 
@@ -999,6 +1127,30 @@ export function Booth({
                         <GalleryVerticalEnd />
                         Lihat galeri acara
                       </Link>
+                    ) : queuedUpload ? (
+                      <div className="review__queued" role="status">
+                        <CloudOff />
+                        <div className="review__queued-copy">
+                          <strong>Menunggu koneksi.</strong>
+                          <span>
+                            Foto tersimpan di perangkat dan akan diunggah
+                            otomatis saat online.
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="upload-link"
+                          onClick={() => void retryQueuedUpload()}
+                          disabled={retryingQueue}
+                        >
+                          {retryingQueue ? (
+                            <Loader2 className="spin" />
+                          ) : (
+                            <RefreshCw />
+                          )}
+                          {retryingQueue ? "Mencoba..." : "Coba lagi"}
+                        </button>
+                      </div>
                     ) : (
                       <button
                         type="button"
@@ -1367,6 +1519,7 @@ export function Booth({
           onClick={() => setSheet(null)}
         >
           <div
+            ref={sheetRef}
             className={cn("sheet glass glass--deep", sheet === "filter" && "sheet--filters")}
             role="dialog"
             aria-modal="true"
@@ -1527,6 +1680,7 @@ export function Booth({
           onClick={() => setUploadOpen(false)}
         >
           <div
+            ref={uploadSheetRef}
             className={cn("sheet sheet--upload glass glass--deep")}
             role="dialog"
             aria-modal="true"
@@ -1668,6 +1822,7 @@ export function Booth({
 
       {zoomOpen && result && (
         <div
+          ref={zoomRef}
           className="zoom"
           role="dialog"
           aria-modal="true"

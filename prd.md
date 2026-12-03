@@ -5,7 +5,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | Field | Nilai |
 | --- | --- |
 | Nama produk | KiraKira Photobooth |
-| Versi dokumen | 1.11 |
+| Versi dokumen | 1.12 |
 | Tanggal | 3 Desember 2026 |
 | Status | Living document |
 | Pemilik | Product & Engineering |
@@ -28,6 +28,7 @@ Dokumen ini adalah acuan produk untuk KiraKira Photobooth. Isinya mencakup kondi
 | 1.9 | 1 Desember 2026 | Menyelesaikan hardening: refresh signed URL, download route aman, rate limit SQL atomik, validasi media/payload, limit upload konsisten, dan prasyarat Node 22. |
 | 1.10 | 3 Desember 2026 | Implementasi BOO-01: retake per pose dari layar review via kamera atau upload, dengan batal kembali ke hasil sebelumnya. |
 | 1.11 | 3 Desember 2026 | Implementasi BOO-04 & BOO-05: layout Trio, Grid 6, Polaroid, Film + sheet pemilih layout, serta timer pose 3/5/10 detik. |
+| 1.12 | 3 Desember 2026 | Implementasi FR-12.7: antrean upload galeri berbasis IndexedDB + retry otomatis; focus trap untuk sheet/lightbox. |
 
 ---
 
@@ -154,7 +155,7 @@ Produk saat ini sudah memiliki alur inti yang lengkap: studio bebas, upload foto
 | OG image | Preview 1200×630 untuk acara, galeri, dan foto | `GET /api/og` |
 | Permalink foto | Halaman publik per photostrip dengan unduh & galeri | `/e/[slug]/p/[photoId]` |
 | PWA | Manifest installable, ikon 192/512/maskable, service worker, install prompt | `/manifest.webmanifest`, `/sw.js` |
-| Offline | Landing + studio di-cache; fallback offline; upload queue belum | `public/sw.js` |
+| Offline | Landing + studio di-cache; fallback offline; antrean upload galeri IndexedDB | `public/sw.js`, `lib/offline-uploads.ts` |
 | Moderasi host | Sembunyikan/hapus foto + laporan tamu + mode host passcode | `/e/[slug]/gallery?mode=moderate` |
 | Backend | Supabase Postgres + Storage, service-role server-only | `app/api/photos/route.ts`, `lib/supabase/server.ts` |
 
@@ -481,7 +482,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 | FR-12.4 | Cache app shell landing + studio + aset statis | P1 | Live |
 | FR-12.5 | Fallback offline mandiri untuk halaman yang belum tersimpan | P1 | Live |
 | FR-12.6 | Install prompt Android + instruksi Add to Home Screen iOS | P1 | Live |
-| FR-12.7 | Antrean upload galeri saat offline | P2 | **Belum** |
+| FR-12.7 | Antrean upload galeri saat offline | P2 | Live (retry selama aplikasi terbuka) |
 | FR-12.8 | Versioning cache + hapus cache lama saat SW update | P1 | Live |
 
 **Acceptance criteria**
@@ -534,7 +535,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 - Web Share API hanya di browser yang mendukung; fallback download wajib bekerja.
 - `CanvasRenderingContext2D.filter` opsional; render tanpa filter harus tetap berhasil.
 - PWA installable di Chromium dan iOS Add to Home Screen; offline shell landing/studio tersedia.
-- Antrean upload offline belum tersedia.
+- Antrean upload offline memakai IndexedDB dan retry saat `online`/tab aktif; Background Sync lintas-tab belum diterapkan.
 
 ### NFR-03 — Aksesibilitas
 
@@ -542,7 +543,7 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 - Navigasi keyboard untuk sheet, lightbox, dan tombol utama.
 - Fokus terlihat jelas.
 - `prefers-reduced-motion` menonaktifkan animasi.
-- **Known gaps:** focus trap di lightbox/sheet belum ada; audit screen reader belum dilakukan.
+- **Known gaps:** audit screen reader belum dilakukan.
 
 ### NFR-04 — Keamanan
 
@@ -566,8 +567,8 @@ Detail implementasi FR-11 ada di **TEC-01 s.d. TEC-07** (§13.5).
 - Tanpa Supabase: studio, tema, render, download, share tetap berfungsi.
 - Supabase down: event creation/upload menampilkan error yang bisa dipahami.
 - Render gagal: pengguna kembali ke setup tanpa kehilangan kamera.
-- Offline: landing dan `/booth` dilayani dari cache; halaman lain memakai fallback offline.
-- **Target:** retry upload, antrean upload offline, monitoring error.
+- Offline: landing dan `/booth` dilayani dari cache; halaman lain memakai fallback offline; upload galeri yang gagal masuk antrean IndexedDB dan dicoba ulang saat online.
+- **Target:** monitoring error dan retry lintas-tab/Background Sync.
 
 ### NFR-07 — SEO & sharing
 
@@ -959,7 +960,7 @@ Sudah tersedia: studio bebas, 8 tema, 7 layout, 5 filter, kamera + upload, timer
 - Logo/frame custom dari host. (`BOO-03`)
 - Layout baru: 3-pose, 6-grid, polaroid, film strip. (`BOO-04`) — **sudah live**
 - Timer 3/5/10 detik, jumlah pose custom, voice countdown. (`BOO-05`) — **timer sudah live**
-- PWA/service worker + offline shell. (`BOO-09`) — **installable & offline live**; antrean upload masih planned.
+- PWA/service worker + offline shell. (`BOO-09`) — **installable & offline live**; antrean upload live (retry selama aplikasi terbuka).
 - Kiosk mode: fullscreen, attract screen, auto-reset. (`BOO-08`)
 - **Definition of done:** retake tidak mengulang seluruh sesi; editor tidak memperlambat render > 500 ms.
 
@@ -1178,19 +1179,20 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
   - Tampilan tetap responsif di layar sentuh.
 
 **BOO-09 — PWA/offline**
-`P2` · `Fase 3` · `L` · **Partial** (installable + offline shell live; upload queue belum)
+`P2` · `Fase 3` · `L` · **Live** (installable + offline shell + upload queue; Background Sync belum)
 
-- **Spesifikasi:** Service worker, cache landing + studio + stiker/font, fallback offline, dan install prompt. Antrean upload ke galeri saat koneksi kembali masih planned.
-- **Catatan teknis:** Cache memakai versi `kirakii-v1/v2`; landing dan `/booth` di-precache beserta aset `/_next/static`, `/demo`, dan `/stickers`. API tidak di-cache. Antrean upload nantinya memakai IndexedDB + retry saat `online`.
+- **Spesifikasi:** Service worker, cache landing + studio + stiker/font, fallback offline, install prompt, dan antrean upload galeri saat koneksi kembali. Antrean berjalan selama aplikasi terbuka; Background Sync lintas-tab belum termasuk.
+- **Catatan teknis:** Cache memakai versi `kirakii-v4`; landing dan `/booth` di-precache beserta aset `/_next/static`, `/demo`, dan `/stickers`. API tidak di-cache. Antrean memakai IndexedDB (`kirakii-offline`, maks. 12 item × 4 MB), di-flush saat `online`, tab terlihat, dan tiap 45 detik; hasilnya mengirim event `kirakii:upload-flushed` / `kirakii:upload-failed`.
 - **Acceptance criteria:**
   - [x] Studio dapat dibuka ulang saat offline setelah kunjungan pertama.
   - [x] Landing dan studio memakai aset yang ter-cache.
   - [x] Halaman belum tersimpan menampilkan fallback offline.
   - [x] Service worker tidak mendaftar di development.
   - [x] Install prompt Android/iOS tersedia.
-  - [ ] Upload yang gagal masuk antrean dan terkirim saat online tanpa duplikasi.
-  - [ ] Ada indikator status antrean dan tombol retry.
-  - [ ] Menghormati batas storage perangkat.
+  - [x] Upload yang gagal masuk antrean dan terkirim saat online.
+  - [x] Ada indikator status antrean dan tombol retry.
+  - [x] Menghormati batas storage perangkat (maks. 12 item, 4 MB per item).
+  - [ ] Jaminan idempotensi lintas-tab/Background Sync.
 
 #### C. Acara & bisnis
 
@@ -1429,10 +1431,10 @@ Bagian ini merinci inisiatif di §6.2 dan requirement terkait. ID dipakai sebaga
 - [ ] Verifikasi preview WhatsApp/Facebook memakai URL production.
 - [x] Private bucket + signed URL TTL 5 menit diimplementasikan.
 - [ ] Uji akses 403 ke public URL dan expiry pada Supabase production.
-- [ ] Audit fokus keyboard/lightbox (focus trap).
+- [x] Audit fokus keyboard/lightbox (focus trap).
 - [x] PWA installable: manifest, ikon, service worker, offline shell (diuji di production lokal).
 - [ ] Verifikasi install prompt dan tampilan standalone di Android Chrome + iPhone Safari fisik.
-- [ ] Antrean upload galeri saat offline.
+- [x] Antrean upload galeri saat offline.
 - [ ] Uji perangkat: iPhone Safari, Android Chrome, desktop Chrome/Safari.
 - [ ] Uji beban: 50 tamu upload bersamaan dan verifikasi kuota IP per venue.
 - [x] Implementasi live update (badge “N foto baru”, polling 12 detik).

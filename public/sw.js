@@ -1,5 +1,5 @@
 /* KiraKira Photobooth service worker. */
-const VERSION = "kirakii-v3";
+const VERSION = "kirakii-v4";
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGE_CACHE = `${VERSION}-pages`;
 
